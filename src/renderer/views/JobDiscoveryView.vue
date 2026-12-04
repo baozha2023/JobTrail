@@ -29,21 +29,36 @@ import {
   type SourceState,
   type SourceProgress,
 } from '../../shared/job-discovery'
-import type { CompanySummary, Status, ResumeVersion, DiscoveryTourStepId } from '../../shared/types'
+import type {
+  CompanySummary,
+  DiscoveryTourStepId,
+  Opportunity,
+  ResumeVersion,
+  Status,
+} from '../../shared/types'
 import { waitForTourLayout } from '../utils/tour-dom'
 import { commonCities, platformCity } from '../../shared/discovery-cities'
 import { errorCode, getErrorMessage } from '../utils/errors'
 import { reportRendererFault } from '../diagnostics'
 import DiscoveryLoginDialog from '../components/DiscoveryLoginDialog.vue'
 import { useDiscoveryRecovery } from '../composables/useDiscoveryRecovery'
+import { useOpportunityCompanyPicker } from '../composables/useOpportunityCompanyPicker'
 const props = defineProps<{
   active: boolean
   tourActive?: boolean
-  companies: CompanySummary[]
   statuses: Status[]
   resumes: ResumeVersion[]
+  loadCompanies: () => Promise<void>
+  loadManagedCompanies: () => Promise<void>
 }>()
-const emit = defineEmits<{ saved: []; warning: [text: string] }>()
+const companies = defineModel<CompanySummary[]>('companies', { required: true })
+const emit = defineEmits<{
+  saved: []
+  'open-opportunity': [opportunity: Opportunity]
+  success: [text: string]
+  warning: [text: string]
+  error: [cause: unknown]
+}>()
 const { t, te } = useI18n(),
   api = window.zhijiApi.discovery
 const keyword = ref(''),
@@ -75,6 +90,8 @@ const inputsDisabled = computed(() => queryLocked.value || busy.value)
 const historyOpen = ref(false),
   saveOpen = ref(false),
   clearPlatform = ref<JobPlatform | null>(null)
+const openingOpportunity = ref(false)
+const savingOpportunity = ref(false)
 const tourAccounts = ref(false)
 const tourAccountsEntered = ref(false)
 let tourLayout: { filters: boolean; details: boolean } | undefined
@@ -105,11 +122,26 @@ const allHistorySelected = computed(
 const selectedAccount = computed(() =>
   accountStates.value.find((item) => item.platform === loginPlatform.value),
 )
-const existingCompany = ref<number | null>(null),
-  newCompany = ref(false),
-  newCompanyName = ref(''),
-  statusId = ref<number | null>(null),
-  resumeId = ref<number | null>(null)
+const saveForm = ref<{
+  companyId: number | null
+  statusId: number | null
+  resumeVersionId: number | null
+}>({ companyId: null, statusId: null, resumeVersionId: null })
+const {
+  companySearch,
+  creatingCompany,
+  opportunityCompanyOptions,
+  filterCompanyOption,
+  selectOpportunityCompany,
+} = useOpportunityCompanyPicker({
+  companies,
+  opportunityForm: saveForm,
+  showOpportunityModal: saveOpen,
+  loadCompanies: () => props.loadCompanies(),
+  loadManagedCompanies: () => props.loadManagedCompanies(),
+  notifySuccess: (text) => emit('success', text),
+  showError: (cause) => emit('error', cause),
+})
 const region = ref<HTMLElement>(),
   panes = ref<HTMLElement>(),
   openMenus = ref(new Set<string>())
@@ -118,6 +150,7 @@ let poll: ReturnType<typeof setTimeout> | undefined,
   overlays: MutationObserver | undefined,
   detailSequence = 0,
   listSequence = 0,
+  opportunityOpenSequence = 0,
   disposed = false,
   lastRegion = '',
   regionFrame = 0
@@ -189,9 +222,6 @@ function sourceLabel(source: Pick<SourceProgress, 'state' | 'message'>): string 
   )
 }
 const statusOptions = computed(() => props.statuses.map((s) => ({ label: s.label, value: s.id })))
-const companyOptions = computed(() =>
-  props.companies.map((company) => ({ label: company.name, value: company.id })),
-)
 const resumeOptions = computed(() => props.resumes.map((s) => ({ label: s.name, value: s.id })))
 const citySelectionVersion = ref(0)
 const cityOptions = computed(() =>
@@ -249,6 +279,9 @@ const fields: Record<string, string> = {
 }
 const label = (key: string) =>
   t('discovery.' + key, { platform: loginPlatform.value ? platformNames[loginPlatform.value] : '' })
+const opportunityActionLabel = computed(() =>
+  label(selected.value?.savedOpportunityId ? 'openOpportunity' : 'save'),
+)
 const fieldLabel = (key: string) => label(fields[key] || key)
 const time = (value: number) => new Date(value).toLocaleString()
 function fail(e: unknown) {
@@ -498,6 +531,7 @@ async function newSearch() {
   })
 }
 async function selectJob(job: DiscoveredJob) {
+  const savedOpportunityId = job.savedOpportunityId
   jobOffline.value = false
   selectedId.value = job.id
   selected.value = job
@@ -520,6 +554,9 @@ async function selectJob(job: DiscoveredJob) {
       mode: 'ensure',
     })
     if (seq !== detailSequence) return
+    if (selected.value && selected.value.savedOpportunityId !== savedOpportunityId) {
+      detail.savedOpportunityId = selected.value.savedOpportunityId
+    }
     selected.value = detail
   } catch (e) {
     if (errorCode(e) === 'DISCOVERY_JOB_OFFLINE') {
@@ -694,40 +731,80 @@ async function removeHistory() {
     historyDeleting.value = false
   }
 }
-async function openSave() {
+function setSavedOpportunityId(jobId: string, opportunityId: number | null) {
+  if (selected.value?.id === jobId) selected.value.savedOpportunityId = opportunityId
+  const item = results.value?.items.find((item) => item.id === jobId)
+  if (item) item.savedOpportunityId = opportunityId
+}
+async function openOrSaveOpportunity() {
   const job = selected.value
-  if (!job) return
+  if (!job || !props.active || openingOpportunity.value) return
+  if (job.savedOpportunityId === null) {
+    await openSave(job)
+    return
+  }
+  const request = ++opportunityOpenSequence
+  const isCurrent = () => !disposed && request === opportunityOpenSequence
   error.value = ''
+  openingOpportunity.value = true
+  try {
+    const opportunity = await window.zhijiApi.opportunities
+      .get(job.savedOpportunityId)
+      .catch((e) => {
+        if (errorCode(e) === 'NOT_FOUND') return null
+        throw e
+      })
+    if (!isCurrent()) return
+    if (opportunity) {
+      emit('open-opportunity', opportunity)
+      await syncRegion()
+      return
+    }
+    emit('warning', label('opportunityDeleted'))
+    const snapshot = await api.detail({ jobId: job.id, mode: 'snapshot' })
+    if (!isCurrent()) return
+    setSavedOpportunityId(job.id, snapshot.savedOpportunityId)
+    await loadResults()
+  } catch (e) {
+    if (isCurrent()) fail(e)
+  } finally {
+    if (isCurrent()) openingOpportunity.value = false
+  }
+}
+async function openSave(job: DiscoveredJob) {
+  error.value = ''
+  companySearch.value = ''
+  saveForm.value = {
+    companyId: companies.value.find((company) => company.name === job.company)?.id ?? null,
+    statusId: props.statuses[0]?.id ?? null,
+    resumeVersionId: null,
+  }
   saveOpen.value = true
-  existingCompany.value =
-    props.companies.find((company) => company.name === job.company)?.id ?? null
-  newCompany.value = false
-  newCompanyName.value = job.company
-  statusId.value = props.statuses[0]?.id ?? null
-  resumeId.value = null
   await syncRegion()
 }
 async function save() {
-  if (!selected.value || !statusId.value) return
   const job = selected.value
+  const { companyId, statusId, resumeVersionId } = saveForm.value
+  if (!job || !companyId || !statusId || creatingCompany.value || savingOpportunity.value) return
   error.value = ''
+  savingOpportunity.value = true
   try {
     const result = await api.save({
       jobId: job.id,
       observationId: job.observationId,
-      companyId: !newCompany.value ? (existingCompany.value ?? undefined) : undefined,
-      newCompanyName: newCompany.value ? newCompanyName.value : undefined,
-      statusId: statusId.value!,
-      resumeVersionId: resumeId.value,
+      companyId,
+      statusId,
+      resumeVersionId,
     })
-    if (selected.value?.id === job.id) selected.value.savedOpportunityId = result.opportunityId
+    setSavedOpportunityId(job.id, result.opportunityId)
     saveOpen.value = false
     emit('saved')
     await loadResults()
     await syncRegion()
   } catch (cause) {
-    if (errorCode(cause) === 'COMPANY_EXISTS') emit('warning', t('error.COMPANY_EXISTS'))
-    else fail(cause)
+    fail(cause)
+  } finally {
+    savingOpportunity.value = false
   }
 }
 function drag(event: PointerEvent) {
@@ -757,6 +834,14 @@ watch([page, pageSize, sort], (values, previous) => {
   void safely(loadResults)
 })
 watch(historyPage, () => void loadHistory())
+watch(
+  [selectedId, () => props.active],
+  () => {
+    opportunityOpenSequence++
+    openingOpportunity.value = false
+  },
+  { flush: 'sync' },
+)
 watch(
   () => props.active,
   () => {
@@ -884,9 +969,9 @@ defineExpose({
         class="discovery-browser-save"
         size="small"
         type="primary"
-        :disabled="!!selected.savedOpportunityId"
-        @click="openSave"
-        >{{ label(selected.savedOpportunityId ? 'saved' : 'save') }}</n-button
+        :loading="openingOpportunity"
+        @click="openOrSaveOpportunity"
+        >{{ opportunityActionLabel }}</n-button
       >
     </div>
     <div ref="panes" class="discovery-panes" :style="{ '--list-width': split + '%' }">
@@ -920,6 +1005,19 @@ defineExpose({
             "
             @update:show="menu('city', $event)"
           />
+          <div v-if="filtersOpen" class="discovery-filters" data-tour="discovery-salary">
+            <n-input-number
+              v-model:value="salaryMin"
+              :disabled="inputsDisabled"
+              :min="0"
+              :placeholder="label('salaryMin')"
+            /><n-input-number
+              v-model:value="salaryMax"
+              :disabled="inputsDisabled"
+              :min="0"
+              :placeholder="label('salaryMax')"
+            />
+          </div>
           <div class="discovery-search-buttons">
             <n-button
               data-tour="discovery-search"
@@ -980,19 +1078,6 @@ defineExpose({
             :disabled="inputsDisabled || !authenticatedPlatforms.has(p)"
             :aria-disabled="inputsDisabled || !authenticatedPlatforms.has(p)"
         /></n-checkbox-group>
-        <div v-if="filtersOpen" class="discovery-filters" data-tour="discovery-salary">
-          <n-input-number
-            v-model:value="salaryMin"
-            :disabled="inputsDisabled"
-            :min="0"
-            :placeholder="label('salaryMin')"
-          /><n-input-number
-            v-model:value="salaryMax"
-            :disabled="inputsDisabled"
-            :min="0"
-            :placeholder="label('salaryMax')"
-          />
-        </div>
         <n-alert v-if="error" type="error" closable @close="error = ''">{{ error }}</n-alert>
         <div v-if="otherWarnings.length" class="discovery-actions">
           <div class="discovery-source-warnings" aria-live="polite">
@@ -1127,9 +1212,12 @@ defineExpose({
           </div>
           <div v-if="!webMode" class="discovery-detail-actions">
             <n-button @click="browserMode(true)">{{ label('browser') }}</n-button
-            ><n-button type="primary" :disabled="!!selected.savedOpportunityId" @click="openSave">{{
-              label(selected.savedOpportunityId ? 'saved' : 'save')
-            }}</n-button>
+            ><n-button
+              type="primary"
+              :loading="openingOpportunity"
+              @click="openOrSaveOpportunity"
+              >{{ opportunityActionLabel }}</n-button
+            >
           </div>
         </template>
       </div>
@@ -1258,48 +1346,56 @@ defineExpose({
         ></template>
       </n-card>
     </n-modal>
-    <n-modal v-model:show="saveOpen"
+    <n-modal
+      v-model:show="saveOpen"
+      :mask-closable="!savingOpportunity"
+      :close-on-esc="!savingOpportunity"
       ><n-card
         style="width: min(580px, 90vw)"
         :title="label('save')"
-        closable
+        :closable="!savingOpportunity"
         @close="saveOpen = false"
         ><div class="discovery-save-form">
-          <p>{{ label('chooseCompany') }}</p>
-          <n-checkbox v-model:checked="newCompany">{{ label('createCompany') }}</n-checkbox
-          ><n-input
-            v-if="newCompany"
-            v-model:value="newCompanyName"
-            :placeholder="label('companyName')"
-          /><n-select
-            v-else
-            v-model:value="existingCompany"
+          <label>{{ t('opportunity.company') }}</label>
+          <n-select
+            :value="saveForm.companyId"
             filterable
-            :options="companyOptions"
-            :placeholder="label('existing')"
-            @update:show="menu('company', $event)"
+            :loading="creatingCompany"
+            :disabled="creatingCompany || savingOpportunity"
+            :filter="filterCompanyOption"
+            :options="opportunityCompanyOptions"
+            :placeholder="t('opportunity.noCompany')"
+            @search="companySearch = $event"
+            @update:show="
+              (show) => {
+                if (!show) companySearch = ''
+                menu('company', show)
+              }
+            "
+            @update:value="selectOpportunityCompany"
           /><label>{{ label('status') }}</label
           ><n-select
-            v-model:value="statusId"
+            v-model:value="saveForm.statusId"
+            :disabled="savingOpportunity"
             :options="statusOptions"
             @update:show="menu('status', $event)"
           /><label>{{ label('resume') }}</label
           ><n-select
-            v-model:value="resumeId"
+            v-model:value="saveForm.resumeVersionId"
+            :disabled="savingOpportunity"
             clearable
             :options="resumeOptions"
             @update:show="menu('resume', $event)"
-          /><small>{{ label('saveHint') }}</small
-          ><n-alert v-if="error" type="error">{{ error }}</n-alert>
+          />
+          <n-alert v-if="error" type="error">{{ error }}</n-alert>
         </div>
         <template #footer
           ><n-button
             type="primary"
             :disabled="
-              !statusId ||
-              (!newCompany && !existingCompany) ||
-              (newCompany && !newCompanyName.trim())
+              !saveForm.companyId || !saveForm.statusId || creatingCompany || savingOpportunity
             "
+            :loading="savingOpportunity"
             @click="save"
             >{{ label('confirm') }}</n-button
           ></template
@@ -1403,8 +1499,9 @@ defineExpose({
   flex-wrap: wrap;
 }
 .discovery-filters {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: inherit;
   gap: 8px;
 }
 .discovery-panes {

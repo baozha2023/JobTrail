@@ -18,7 +18,7 @@ import DiscoveryLoginDialog from '../src/renderer/components/DiscoveryLoginDialo
 import { i18n } from '../src/renderer/i18n'
 import { commonCities } from '../src/shared/discovery-cities'
 import * as cityCatalog from '../src/shared/discovery-cities'
-import type { CompanySummary } from '../src/shared/types'
+import type { Company, CompanySummary } from '../src/shared/types'
 import {
   platforms,
   platformNames,
@@ -549,6 +549,26 @@ async function fixture(
       ? { ...job, jd: '完整详情', detailRead: true, detailReadAt: Date.now() }
       : job,
   )
+  const getOpportunity = vi.fn(async (id: number) => ({ id, title: '最新求职记录' }))
+  const createCompany = vi.fn(
+    async ({ name }: { name: string }): Promise<Company> => ({
+      id: 91,
+      name,
+      aliases: [],
+      industryIds: [],
+      companyNature: null,
+      industryName: null,
+      careerUrl: null,
+      lastReadAt: null,
+      isBuiltin: false,
+      isFavorite: false,
+      locations: [],
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+  )
+  const loadCompanies = vi.fn(async () => {})
+  const loadManagedCompanies = vi.fn(async () => {})
   let receiveBrowserLoading: (state: BrowserLoadingState) => void = () => {}
   const removeBrowserLoadingListener = vi.fn()
   const api = {
@@ -576,11 +596,25 @@ async function fixture(
     verification: vi.fn(async (_input: unknown): Promise<SourceVerificationState | null> => null),
     qrLogin: vi.fn(async (_input: unknown): Promise<QrLoginState | null> => null),
   }
-  Object.defineProperty(window, 'zhijiApi', { configurable: true, value: { discovery: api } })
+  Object.defineProperty(window, 'zhijiApi', {
+    configurable: true,
+    value: {
+      discovery: api,
+      opportunities: { get: getOpportunity },
+      companies: { create: createCompany },
+    },
+  })
   if (realComponents) vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const createWrapper = realComponents ? mount : shallowMount
   wrapper = createWrapper(JobDiscoveryView, {
-    props: { active: true, companies, statuses: [], resumes: [] },
+    props: {
+      active: true,
+      companies,
+      statuses: [],
+      resumes: [],
+      loadCompanies,
+      loadManagedCompanies,
+    },
     global: {
       plugins: [i18n],
       renderStubDefaultSlot: true,
@@ -609,10 +643,24 @@ async function fixture(
     api,
     job,
     detail,
+    getOpportunity,
+    createCompany,
+    loadCompanies,
+    loadManagedCompanies,
     run,
     browserLoading: (state: BrowserLoadingState) => receiveBrowserLoading(state),
     removeBrowserLoadingListener,
   }
+}
+
+function discoveryButton(name: string) {
+  return wrapper!.findAllComponents(NButton).find((button) => button.text() === name)!
+}
+
+function discoverySaveDialog() {
+  return wrapper!
+    .findAllComponents(NModal)
+    .find((modal) => modal.find('.discovery-save-form').exists())!
 }
 
 it.each([true, false])(
@@ -632,7 +680,7 @@ it.each([true, false])(
       createdAt: 1,
       updatedAt: 1,
     }))
-    const { api, job } = await fixture(null, { companies })
+    const { api, job, getOpportunity } = await fixture(null, { companies })
     await wrapper!.setProps({
       statuses: [
         { id: 1, label: '待投递', sortOrder: 0, isBuiltin: true, createdAt: 1, updatedAt: 1 },
@@ -647,7 +695,7 @@ it.each([true, false])(
     await flushPromises()
 
     const select = wrapper!.find('.discovery-save-form').findComponent(NSelect)
-    expect(select.props('options')).toEqual(
+    expect((select.props('options') ?? []).map(({ label, value }) => ({ label, value }))).toEqual(
       companies.map((company) => ({ label: company.name, value: company.id })),
     )
     expect(select.props('filterable')).toBe(true)
@@ -663,108 +711,248 @@ it.each([true, false])(
       jobId: job.id,
       observationId: job.observationId,
       companyId: 3,
-      newCompanyName: undefined,
       statusId: 1,
       resumeVersionId: null,
     })
     expect(wrapper!.emitted('saved')).toHaveLength(1)
+    expect(discoverySaveDialog().props('show')).toBe(false)
+    expect(discoveryButton('打开求职记录').exists()).toBe(true)
+    expect(wrapper!.find('.discovery-job').text()).toContain('已加入求职记录')
+    expect(getOpportunity).not.toHaveBeenCalled()
+    expect(wrapper!.emitted('open-opportunity')).toBeUndefined()
   },
 )
 
-it.each([
-  ['zh-CN', '该公司已存在'],
-  ['en-US', 'This company already exists.'],
-] as const)(
-  'warns about an existing company without closing the save form (%s)',
-  async (locale, text) => {
-    const company: CompanySummary = {
-      id: 7,
-      name: '公司',
-      aliases: [],
-      industryIds: [],
-      companyNature: null,
-      industryName: null,
-      careerUrl: null,
-      lastReadAt: null,
-      isBuiltin: false,
-      isFavorite: false,
+it('opens the latest saved opportunity from details and the webpage toolbar', async () => {
+  const { api, job, getOpportunity } = await fixture()
+  job.savedOpportunityId = 9
+  await wrapper!.find('.discovery-job').trigger('click')
+  await flushPromises()
+
+  const first = { id: 9, title: '已更新的岗位标题' }
+  getOpportunity.mockResolvedValueOnce(first)
+  discoveryButton('打开求职记录').vm.$emit('click')
+  await flushPromises()
+
+  discoveryButton('打开网页').vm.$emit('click')
+  await flushPromises()
+  expect(wrapper!.find('.discovery-browser-save').text()).toBe('打开求职记录')
+  const second = { id: 9, title: '再次更新的岗位标题' }
+  getOpportunity.mockResolvedValueOnce(second)
+  discoveryButton('打开求职记录').vm.$emit('click')
+  await flushPromises()
+
+  expect(getOpportunity.mock.calls).toEqual([[9], [9]])
+  expect(wrapper!.emitted('open-opportunity')).toEqual([[first], [second]])
+  expect(api.save).not.toHaveBeenCalled()
+})
+
+it('restores the save action and clears the list marker after the opportunity is deleted', async () => {
+  const { job, detail, getOpportunity } = await fixture()
+  job.savedOpportunityId = 9
+  const stale = { ...job }
+  const refreshed = { ...job, savedOpportunityId: null }
+  let finishDetail!: (job: DiscoveredJob) => void
+  detail.mockImplementationOnce(
+    () => new Promise<DiscoveredJob>((resolve) => (finishDetail = resolve)),
+  )
+  await wrapper!.find('.discovery-job').trigger('click')
+  await flushPromises()
+  getOpportunity.mockRejectedValueOnce({ code: 'NOT_FOUND' })
+  detail.mockResolvedValueOnce(refreshed)
+
+  discoveryButton('打开求职记录').vm.$emit('click')
+  await flushPromises()
+  finishDetail(stale)
+  await flushPromises()
+
+  expect(wrapper!.emitted('warning')).toEqual([['这条求职记录已被删除']])
+  expect(wrapper!.emitted('open-opportunity')).toBeUndefined()
+  expect(detail).toHaveBeenLastCalledWith({ jobId: job.id, mode: 'snapshot' })
+  expect(wrapper!.find('.discovery-job').classes()).toContain('selected')
+  expect(wrapper!.find('.discovery-job').text()).not.toContain('已加入求职记录')
+  discoveryButton('加入求职记录').vm.$emit('click')
+  await flushPromises()
+  expect(discoverySaveDialog().props('show')).toBe(true)
+})
+
+it.each(['changing the selection', 'leaving and returning to discovery'])(
+  'ignores an outstanding opportunity read after %s',
+  async (change) => {
+    const { api, job, detail, getOpportunity } = await fixture(null, { search: false })
+    job.savedOpportunityId = 9
+    const other = { ...job, id: 'job-two', title: '另一条岗位', savedOpportunityId: 10 }
+    api.list.mockResolvedValue({
+      viewId: 'view-one',
+      items: [job, other],
+      total: 2,
+      page: 1,
+      pageSize: 20,
+    })
+    discoveryButton('搜索岗位').vm.$emit('click')
+    await flushPromises()
+    await wrapper!.findAll('.discovery-job')[0]!.trigger('click')
+    await flushPromises()
+    let finishOpening!: () => void
+    getOpportunity.mockImplementationOnce(
+      (id) =>
+        new Promise((resolve) => {
+          finishOpening = () => resolve({ id, title: '上一条求职记录' })
+        }),
+    )
+    discoveryButton('打开求职记录').vm.$emit('click')
+    await flushPromises()
+    expect(discoveryButton('打开求职记录').props('loading')).toBe(true)
+
+    if (change === 'changing the selection') {
+      detail.mockResolvedValueOnce(other)
+      await wrapper!.findAll('.discovery-job')[1]!.trigger('click')
+    } else {
+      await wrapper!.setProps({ active: false })
+      await wrapper!.setProps({ active: true })
+    }
+    await flushPromises()
+    finishOpening()
+    await flushPromises()
+
+    expect(wrapper!.emitted('open-opportunity')).toBeUndefined()
+    expect(discoveryButton('打开求职记录').props('loading')).toBe(false)
+    discoveryButton('打开求职记录').vm.$emit('click')
+    await flushPromises()
+    expect(getOpportunity).toHaveBeenLastCalledWith(
+      change === 'changing the selection' ? other.savedOpportunityId : job.savedOpportunityId,
+    )
+    expect(wrapper!.emitted('open-opportunity')).toHaveLength(1)
+  },
+)
+
+it('creates a company independently and saves the selected ID even if refreshing fails', async () => {
+  const { api, job, createCompany, loadCompanies, loadManagedCompanies } = await fixture()
+  await wrapper!.setProps({
+    statuses: ['待投递', '已投递'].map((label, index) => ({
+      id: index + 1,
+      label,
+      sortOrder: index,
+      isBuiltin: true,
       createdAt: 1,
       updatedAt: 1,
-    }
-    const { api, job } = await fixture(null, { companies: [company] })
-    await wrapper!.setProps({
-      statuses: [
-        { id: 1, label: '待投递', sortOrder: 0, isBuiltin: true, createdAt: 1, updatedAt: 1 },
-      ],
-    })
-    await wrapper!.find('.discovery-job').trigger('click')
-    await flushPromises()
-    wrapper!
-      .findAllComponents(NButton)
-      .find((button) => button.text() === '加入求职记录')!
-      .vm.$emit('click')
-    await flushPromises()
-    i18n.global.locale.value = locale
-    const form = () => wrapper!.find('.discovery-save-form')
-    form().findComponent(NCheckbox).vm.$emit('update:checked', true)
-    await flushPromises()
-    form().findComponent(NInput).vm.$emit('update:value', '  公司  ')
-    await flushPromises()
-    api.save.mockRejectedValueOnce({
-      code: 'COMPANY_EXISTS',
-      message: 'raw database constraint details',
-      diagnostic: {
-        eventId: '11111111-1111-4111-8111-111111111111',
-        traceId: '22222222-2222-4222-8222-222222222222',
-        spanId: '33333333-3333-4333-8333-333333333333',
+    })),
+    resumes: [
+      {
+        id: 6,
+        name: '测试简历',
+        relativePath: 'resume.pdf',
+        sizeBytes: null,
+        sha256: null,
+        note: null,
+        sortOrder: 0,
+        createdAt: 1,
+        updatedAt: 1,
       },
-    })
-    await (wrapper!.vm as unknown as { save(): Promise<void> }).save()
-    await flushPromises()
+    ],
+  })
+  await wrapper!.find('.discovery-job').trigger('click')
+  await flushPromises()
+  discoveryButton('加入求职记录').vm.$emit('click')
+  await flushPromises()
+  const [company, status, resume] = wrapper!.find('.discovery-save-form').findAllComponents(NSelect)
+  status!.vm.$emit('update:value', 2)
+  resume!.vm.$emit('update:value', 6)
+  company!.vm.$emit('search', '  发现页新公司  ')
+  await flushPromises()
+  const create = company!.props('options').at(-1)!
+  expect(create.label).toBe('＋ 新增公司：发现页新公司')
+  const failure = new Error('公司摘要刷新失败')
+  loadCompanies.mockRejectedValueOnce(failure)
+  company!.vm.$emit('update:value', create.value, create)
+  await flushPromises()
 
-    expect(wrapper!.emitted('warning')).toEqual([[text]])
-    expect(wrapper!.emitted('saved')).toBeUndefined()
-    expect(form().findComponent(NAlert).exists()).toBe(false)
-    expect(form().findComponent(NCheckbox).props('checked')).toBe(true)
-    expect(form().findComponent(NInput).props('value')).toBe('  公司  ')
-    expect(
-      wrapper!
-        .findAllComponents(NModal)
-        .find((modal) => modal.find('.discovery-save-form').exists())!
-        .props('show'),
-    ).toBe(true)
-    expect(api.save).toHaveBeenCalledExactlyOnceWith({
-      jobId: job.id,
-      observationId: job.observationId,
-      companyId: undefined,
-      newCompanyName: '  公司  ',
-      statusId: 1,
-      resumeVersionId: null,
-    })
+  expect(createCompany).toHaveBeenCalledExactlyOnceWith({ name: '发现页新公司' })
+  expect(api.save).not.toHaveBeenCalled()
+  expect(discoverySaveDialog().props('show')).toBe(true)
+  expect(company!.props('value')).toBe(91)
+  expect(status!.props('value')).toBe(2)
+  expect(resume!.props('value')).toBe(6)
+  const [[summaries]] = wrapper!.emitted<[CompanySummary[]]>('update:companies')!
+  expect(summaries[0]).toMatchObject({ id: 91, name: '发现页新公司' })
+  expect(summaries[0]).not.toHaveProperty('locations')
+  expect(loadCompanies).toHaveBeenCalledOnce()
+  expect(loadManagedCompanies).toHaveBeenCalledOnce()
+  expect(wrapper!.emitted('error')).toEqual([[failure]])
+  expect(wrapper!.emitted('success')).toEqual([[i18n.global.t('feedback.addSuccess')]])
 
-    api.save.mockRejectedValueOnce({ code: 'VALIDATION_ERROR' })
-    await (wrapper!.vm as unknown as { save(): Promise<void> }).save()
-    await flushPromises()
-    expect(form().findComponent(NAlert).text()).toBe(i18n.global.t('error.VALIDATION_ERROR'))
-    expect(wrapper!.emitted('warning')).toEqual([[text]])
-    expect(wrapper!.emitted('saved')).toBeUndefined()
+  await (wrapper!.vm as unknown as { save(): Promise<void> }).save()
+  expect(api.save).toHaveBeenCalledExactlyOnceWith({
+    jobId: job.id,
+    observationId: job.observationId,
+    companyId: 91,
+    statusId: 2,
+    resumeVersionId: 6,
+  })
+})
 
-    form().findComponent(NCheckbox).vm.$emit('update:checked', false)
-    await flushPromises()
-    await (wrapper!.vm as unknown as { save(): Promise<void> }).save()
-    await flushPromises()
-    expect(api.save).toHaveBeenLastCalledWith({
-      jobId: job.id,
-      observationId: job.observationId,
-      companyId: company.id,
-      newCompanyName: undefined,
-      statusId: 1,
-      resumeVersionId: null,
-    })
-    expect(wrapper!.emitted('saved')).toHaveLength(1)
-    expect(form().findComponent(NAlert).exists()).toBe(false)
-  },
-)
+it('keeps the selected company and save dialog when quick creation is rejected', async () => {
+  const existing: CompanySummary = {
+    id: 7,
+    name: '公司',
+    aliases: [],
+    industryIds: [],
+    companyNature: null,
+    industryName: null,
+    careerUrl: null,
+    lastReadAt: null,
+    isBuiltin: false,
+    isFavorite: false,
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  const { api, job, createCompany, loadCompanies, loadManagedCompanies } = await fixture(null, {
+    companies: [existing],
+  })
+  await wrapper!.setProps({
+    statuses: [
+      { id: 1, label: '待投递', sortOrder: 0, isBuiltin: true, createdAt: 1, updatedAt: 1 },
+    ],
+  })
+  await wrapper!.find('.discovery-job').trigger('click')
+  await flushPromises()
+  discoveryButton('加入求职记录').vm.$emit('click')
+  await flushPromises()
+  const form = wrapper!.find('.discovery-save-form')
+  const select = form.findComponent(NSelect)
+  select.vm.$emit('search', '冲突公司')
+  await flushPromises()
+  const create = select.props('options')!.at(-1)!
+  const failure = { code: 'COMPANY_EXISTS', message: 'raw database constraint details' }
+  createCompany.mockRejectedValueOnce(failure)
+  select.vm.$emit('update:value', create.value, create)
+  await flushPromises()
+
+  expect(wrapper!.emitted('error')).toEqual([[failure]])
+  expect(wrapper!.emitted('success')).toBeUndefined()
+  expect(discoverySaveDialog().props('show')).toBe(true)
+  expect(select.props('value')).toBe(existing.id)
+  expect(api.save).not.toHaveBeenCalled()
+  expect(loadCompanies).not.toHaveBeenCalled()
+  expect(loadManagedCompanies).not.toHaveBeenCalled()
+
+  const view = wrapper!.vm as unknown as { save(): Promise<void> }
+  api.save.mockRejectedValueOnce({ code: 'VALIDATION_ERROR' })
+  await view.save()
+  await flushPromises()
+  expect(form.findComponent(NAlert).text()).toBe(i18n.global.t('error.VALIDATION_ERROR'))
+  expect(wrapper!.emitted('saved')).toBeUndefined()
+
+  await view.save()
+  expect(api.save).toHaveBeenLastCalledWith({
+    jobId: job.id,
+    observationId: job.observationId,
+    companyId: existing.id,
+    statusId: 1,
+    resumeVersionId: null,
+  })
+  expect(wrapper!.emitted('saved')).toHaveLength(1)
+})
 
 it('selects only signed-in platforms and disables every other platform', async () => {
   await fixture(null, { authenticated: ['boss', 'zhilian'], search: false })
@@ -918,10 +1106,75 @@ async function newSearch() {
 async function showSalaryFilters() {
   wrapper!
     .findAllComponents(NButton)
-    .find((button) => button.text() === '薪资筛选')!
+    .find((button) => button.text() === i18n.global.t('discovery.moreFilters'))!
     .vm.$emit('click')
   await flushPromises()
 }
+
+it.each([
+  ['zh-CN', '更多筛选'],
+  ['en-US', 'More filters'],
+] as const)(
+  'expands salary inputs directly below the permanent fields and preserves their query values (%s)',
+  async (locale, buttonLabel) => {
+    i18n.global.locale.value = locale
+    const { api } = await fixture(null, { search: false, realComponents: true })
+    const toggle = wrapper!
+      .find('.discovery-search-buttons')
+      .findAllComponents(NButton)
+      .find((button: VueWrapper) => button.text() === buttonLabel)!
+    expect(toggle.exists()).toBe(true)
+    expect(wrapper!.find('.discovery-filters').exists()).toBe(false)
+    await toggle.trigger('click')
+    await flushPromises()
+
+    const filters = wrapper!.get('.discovery-filters')
+    const city = wrapper!.get('[data-tour="discovery-city"]')
+    const buttons = wrapper!.get('.discovery-search-buttons')
+    const platforms = wrapper!.get('[data-tour="discovery-platforms"]')
+    expect(filters.element.parentElement).toBe(wrapper!.get('.discovery-search').element)
+    expect(filters.element.previousElementSibling).toBe(city.element)
+    expect(filters.element.nextElementSibling).toBe(buttons.element)
+    expect(
+      filters.element.compareDocumentPosition(platforms.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    const inputs = filters.findAll('input')
+    expect(inputs).toHaveLength(2)
+    await inputs[0].setValue('10000')
+    await inputs[0].trigger('blur')
+    await inputs[1].setValue('20000')
+    await inputs[1].trigger('blur')
+    await flushPromises()
+    expect(wrapper!.findAllComponents(NInputNumber).map((input) => input.props('value'))).toEqual([
+      10000, 20000,
+    ])
+
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(wrapper!.find('.discovery-filters').exists()).toBe(false)
+    expect(wrapper!.find('[data-tour="discovery-keyword"]').exists()).toBe(true)
+    expect(wrapper!.find('[data-tour="discovery-city"]').exists()).toBe(true)
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(wrapper!.findAllComponents(NInputNumber).map((input) => input.props('value'))).toEqual([
+      10000, 20000,
+    ])
+    await searchButton().trigger('click')
+    await flushPromises()
+    expect(api.start).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        query: {
+          keyword: 'Java',
+          city: '',
+          platforms: ['boss'],
+          salaryMin: 10000,
+          salaryMax: 20000,
+        },
+      }),
+    )
+  },
+)
+
 function expectQueryLocked(locked: boolean) {
   expect(wrapper!.findComponent(NInput).props('disabled')).toBe(locked)
   expect(wrapper!.findComponent(NSelect).props('disabled')).toBe(locked)

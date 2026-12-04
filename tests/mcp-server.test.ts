@@ -50,7 +50,7 @@ describe('JobTrail MCP server', () => {
       chatUploads: path.join(root, 'chat-uploads'),
     }
     config = new ConfigService(paths)
-    container = createServiceContainer(paths, false)
+    container = createServiceContainer(paths, false, { config })
   })
 
   afterEach(async () => {
@@ -128,11 +128,15 @@ describe('JobTrail MCP server', () => {
       expect(
         await call(client, 'update_company', { id: company.id, input: { isFavorite: true } }),
       ).toMatchObject({ item: { companyNature: 'private' } })
+      const preferences = { keyword: 'Nature MCP', page: 1, pageSize: 10, onlyFavorite: true }
+      expect(
+        await call(client, 'search_companies', { ...preferences, onlyRead: true }),
+      ).toMatchObject({ total: 0, items: [] })
+      container!.services.companies.markRead(company.id)
       expect(
         await call(client, 'search_companies', {
-          keyword: 'Nature MCP',
-          page: 1,
-          pageSize: 10,
+          ...preferences,
+          onlyRead: true,
           companyNatures: ['private', 'other'],
         }),
       ).toMatchObject({ total: 1, items: [{ id: company.id }] })

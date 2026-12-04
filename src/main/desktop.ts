@@ -288,7 +288,7 @@ async function initializeApplication(): Promise<void> {
   const paths = getAppPaths()
   await ensurePersistenceReady(paths, Boolean(process.env.JOBTRAIL_LAUNCH_TOKEN))
   const config = new ConfigService(paths)
-  const container = createServiceContainer(paths, !app.isPackaged)
+  const container = createServiceContainer(paths, !app.isPackaged, { config })
   database = container.database
   discoveryRuntime = new DiscoveryRuntime(
     paths.root,

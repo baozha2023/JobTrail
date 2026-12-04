@@ -1,6 +1,6 @@
 {
   "formatVersion": 3,
-  "catalogVersion": 13,
+  "catalogVersion": 14,
   "minimumAppVersion": "2.7.0",
   "industries": [
     {
@@ -912,7 +912,9 @@
       "name": "京东",
       "careerUrl": "https://zhaopin.jd.com/",
       "aliases": [
-        "JD"
+        "JD",
+        "JD.com",
+        "京东集团股份有限公司"
       ],
       "industryKeys": [
         "8c3a4ef6-fbd8-4837-b2bf-dcf5821769b5",
@@ -938,7 +940,11 @@
         "f3f241f1-dc56-4e5d-bece-20b8f164a3b3",
         "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
       ],
-      "locations": []
+      "locations": [
+        "北京",
+        "上海",
+        "深圳"
+      ]
     },
     {
       "companyNature": "private",
@@ -1249,28 +1255,6 @@
         "西安",
         "兰州",
         "乌鲁木齐"
-      ]
-    },
-    {
-      "companyNature": "other",
-      "builtinKey": "007de2ec-033b-4704-80ed-551b5a7cc712",
-      "name": "智谱AI",
-      "careerUrl": "https://www.zhipuai.cn/zh/joinus",
-      "aliases": [
-        "Zhipu AI"
-      ],
-      "industryKeys": [
-        "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
-      ],
-      "locations": [
-        "北京",
-        "上海",
-        "杭州",
-        "深圳",
-        "厦门",
-        "成都",
-        "吉隆坡",
-        "珠海"
       ]
     },
     {
@@ -3195,7 +3179,7 @@
       "careerUrl": "https://hr.vivo.com/",
       "aliases": [
         "维沃",
-        "vivo首届产品经理管培生"
+        "维沃移动通信有限公司"
       ],
       "industryKeys": [
         "aa439be4-2099-4b3c-a8a4-b489d705d073"
@@ -4379,7 +4363,7 @@
       "careerUrl": "https://www.ymtc.com/cn/joinus.html",
       "aliases": [
         "YMTC",
-        "长存集团/长江存储"
+        "长江存储科技有限责任公司"
       ],
       "industryKeys": [
         "aa439be4-2099-4b3c-a8a4-b489d705d073"
@@ -4865,12 +4849,16 @@
       "name": "百济神州",
       "careerUrl": "https://www.beonemedicines.com.cn/careers/",
       "aliases": [
-        "BeiGene"
+        "BeiGene",
+        "BeOne Medicines",
+        "百济神州有限公司"
       ],
       "industryKeys": [
         "e20e6089-4139-4ea5-b50f-4e949226292d"
       ],
-      "locations": []
+      "locations": [
+        "北京"
+      ]
     },
     {
       "companyNature": "private",
@@ -6113,7 +6101,7 @@
       "locations": []
     },
     {
-      "companyNature": "private",
+      "companyNature": null,
       "builtinKey": "044a0327-4038-4938-b933-c0fc79d1a8a2",
       "name": "星巴克中国",
       "careerUrl": "https://www.starbucks.com.cn/about/careers",
@@ -6141,7 +6129,7 @@
       "companyNature": "state_owned",
       "builtinKey": "0e078815-1431-4ef7-a58f-f988870a28d3",
       "name": "麦当劳中国",
-      "careerUrl": "http://officehire.mcdonalds.com.cn/apply/mcdchina/4327/#/",
+      "careerUrl": "https://www.mcdonalds.com.cn/page/20241024-Join-us/",
       "aliases": [
         "McDonald's China"
       ],
@@ -8351,7 +8339,7 @@
       "companyNature": "private",
       "builtinKey": "930d0f18-8a33-4c6d-a0fd-85825eb03718",
       "name": "巨人网络",
-      "careerUrl": "http://hr.ztgame.com/campus/",
+      "careerUrl": "https://hr.ztgame.com/campus/",
       "aliases": [
         "Giant Interactive"
       ],
@@ -8719,7 +8707,7 @@
       "companyNature": "private",
       "builtinKey": "9b0be23f-2c9f-447d-be45-a01fe5024b3b",
       "name": "汇顶科技",
-      "careerUrl": "http://goodix.zhiye.com/",
+      "careerUrl": "https://goodix.zhiye.com/",
       "aliases": [
         "Goodix"
       ],
@@ -9615,7 +9603,7 @@
       "companyNature": "private",
       "builtinKey": "b21419e3-3883-49d1-8990-aa33908aed26",
       "name": "途家网网络技术（北京）有限公司",
-      "careerUrl": "http://campus.tujia.com/",
+      "careerUrl": "https://campus.tujia.com/",
       "aliases": [
         "Tujia",
         "途家"
@@ -9675,7 +9663,7 @@
       "companyNature": "private",
       "builtinKey": "753aa993-9456-40ec-b7b3-3777c14c8563",
       "name": "北京当当网信息技术有限公司",
-      "careerUrl": "http://t.dangdang.com/join_us",
+      "careerUrl": "https://t.dangdang.com/join_us",
       "aliases": [
         "Dangdang",
         "当当网"
@@ -10656,7 +10644,7 @@
       "companyNature": "private",
       "builtinKey": "37a8fb3b-50ae-4b62-9fd4-3fa50625a7f2",
       "name": "北京搜房房天下网络技术有限公司",
-      "careerUrl": "http://job.fang.com/index.html",
+      "careerUrl": "https://job.fang.com/index.html",
       "aliases": [
         "Fang.com",
         "房天下",
@@ -11115,7 +11103,7 @@
       "companyNature": "private",
       "builtinKey": "268814bb-b470-4a43-bb18-30a1586073c6",
       "name": "北京亿华通科技股份有限公司",
-      "careerUrl": "http://www.sinohytec.com/recruit/shcool.html",
+      "careerUrl": "https://www.sinohytec.com/recruit/shcool.html",
       "aliases": [
         "SinoHytec",
         "亿华通"
@@ -11487,7 +11475,7 @@
       "companyNature": "private",
       "builtinKey": "63fc1260-1d90-4cba-9ae5-7cc6cdadd3c6",
       "name": "北京明朝万达科技股份有限公司",
-      "careerUrl": "http://wondersoft.cn/about/job.html",
+      "careerUrl": "https://wondersoft.cn/about/job.html",
       "aliases": [
         "Wondersoft",
         "明朝万达"
@@ -11643,7 +11631,7 @@
       "companyNature": "private",
       "builtinKey": "4e662fd9-0325-4e7b-9435-aec62da7db87",
       "name": "北京北信源软件股份有限公司",
-      "careerUrl": "http://www.vrv.com.cn/join-57.html",
+      "careerUrl": "https://www.vrv.com.cn/join-57.html",
       "aliases": [
         "VRV",
         "北信源"
@@ -16519,8 +16507,11 @@
       "industryKeys": [
         "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
       ],
-      "careerUrl": "https://app.mokahr.com/campus-recruitment/step/141903#/jobs?keyword=27Stepstar&page=1&anchorName=jobsList",
-      "aliases": [],
+      "careerUrl": "https://app.mokahr.com/campus-recruitment/step/94905#/",
+      "aliases": [
+        "StepFun",
+        "上海阶跃星辰智能科技股份有限公司"
+      ],
       "locations": [
         "北京",
         "上海"
@@ -16570,7 +16561,9 @@
         "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
       ],
       "careerUrl": "https://app.mokahr.com/social-recruitment/high-flyer/140576#/jobs",
-      "aliases": [],
+      "aliases": [
+        "深度求索"
+      ],
       "locations": [
         "北京",
         "杭州",
@@ -18664,17 +18657,6 @@
       ]
     },
     {
-      "companyNature": "other",
-      "builtinKey": "54fa52c2-6c32-4149-ba27-d0ec5c778ef5",
-      "name": "金证股份",
-      "industryKeys": [
-        "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
-      ],
-      "careerUrl": "https://szkingdom.zhiye.com/campus/jobs",
-      "aliases": [],
-      "locations": []
-    },
-    {
       "companyNature": "private",
       "builtinKey": "939eac34-1c91-4469-83c3-94f6f634e64a",
       "name": "望尘科技",
@@ -19833,7 +19815,7 @@
       "industryKeys": [
         "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
       ],
-      "careerUrl": "https://www.ovopark.com/webview/recruit2024/index.html#/job?type=1",
+      "careerUrl": "https://www.ovopark.com/job.html",
       "aliases": [],
       "locations": [
         "苏州"
@@ -21536,17 +21518,11 @@
       "industryKeys": [
         "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
       ],
-      "careerUrl": "https://wecruit.hotjob.cn/SU62b2ae672f9d24458d72f9cc/pb/index.html#/",
+      "careerUrl": "https://job.chinatelecom.com.cn/",
       "aliases": [],
       "locations": [
         "北京",
-        "成都",
-        "广州",
-        "上海",
-        "深圳",
-        "厦门",
-        "西安",
-        "石家庄"
+        "上海"
       ]
     },
     {
@@ -23837,7 +23813,7 @@
       "builtinKey": "888eab2a-96db-4a1e-ab5d-53ecefb6ec81",
       "name": "华信设计",
       "companyNature": "other",
-      "careerUrl": "http://campus.51job.com/hxdi2027/job.html",
+      "careerUrl": "https://campus.51job.com/hxdi2027/job.html",
       "aliases": [],
       "industryKeys": [
         "e1013465-32aa-4ec0-a147-e9a342890f20"
@@ -24111,7 +24087,7 @@
       "builtinKey": "df699d5a-5846-43a5-9711-a5d9719c8cd8",
       "name": "鲸鹏芯海微电子",
       "companyNature": "other",
-      "careerUrl": "http://www.jpxhwdz.cn/jiaruwomen",
+      "careerUrl": "https://www.jpxhwdz.cn/jiaruwomen",
       "aliases": [],
       "industryKeys": [
         "aa439be4-2099-4b3c-a8a4-b489d705d073"
@@ -26363,23 +26339,15 @@
       "builtinKey": "94b22bad-cda6-43a6-96b9-6a577151e7f3",
       "name": "天翼云",
       "companyNature": "state_owned",
-      "careerUrl": "https://wecruit.hotjob.cn/SU62b2ae672f9d24458d72f9cc/pb/index.html#/",
+      "careerUrl": "https://ctyun.hotjob.cn/",
       "aliases": [
-        "中国电信天翼云"
+        "中国电信天翼云",
+        "天翼云科技有限公司"
       ],
       "industryKeys": [
-        "aa439be4-2099-4b3c-a8a4-b489d705d073"
+        "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
       ],
-      "locations": [
-        "北京",
-        "成都",
-        "广州",
-        "上海",
-        "深圳",
-        "厦门",
-        "西安",
-        "石家庄"
-      ]
+      "locations": []
     },
     {
       "builtinKey": "066fbc24-a20d-4807-a909-bb2c861703b1",
@@ -26851,11 +26819,11 @@
     },
     {
       "builtinKey": "0ee80ca2-3362-4735-85c5-d93ccd43e450",
-      "name": "NVIDIA英伟达",
+      "name": "英伟达",
       "companyNature": "foreign_invested",
-      "careerUrl": "https://app.mokahr.com/campus-recruitment/nvidia/47111?locale=zh-CN&sessionid=#/page/",
+      "careerUrl": "https://www.nvidia.cn/about-nvidia/careers/",
       "aliases": [
-        "英伟达"
+        "NVIDIA"
       ],
       "industryKeys": [
         "aa439be4-2099-4b3c-a8a4-b489d705d073"
@@ -37383,7 +37351,10 @@
         "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
       ],
       "builtinKey": "78743e58-d11d-437e-bc6a-73417cb844d2",
-      "locations": []
+      "locations": [
+        "杭州",
+        "深圳"
+      ]
     },
     {
       "companyNature": "private",
@@ -38656,10 +38627,13 @@
       "builtinKey": "e9d7cc11-3816-4f3c-b74b-fb6bb7f4a853"
     },
     {
-      "companyNature": "private",
+      "companyNature": null,
       "name": "金证科技",
       "careerUrl": "https://szkingdom.zhiye.com/campus/jobs",
-      "aliases": [],
+      "aliases": [
+        "金证股份",
+        "深圳市金证科技股份有限公司"
+      ],
       "industryKeys": [
         "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
       ],
@@ -39955,9 +39929,12 @@
       "name": "智谱",
       "aliases": [
         "北京智谱华章科技股份有限公司",
-        "智谱华章"
+        "智谱华章",
+        "智谱AI",
+        "Zhipu AI",
+        "Z.AI"
       ],
-      "careerUrl": "https://app.mokahr.com/campus-recruitment/zphz/148984?sessionid=#/jobs/",
+      "careerUrl": "https://www.zhipuai.cn/zh/joinus",
       "locations": [
         "北京"
       ],
@@ -54469,6 +54446,101 @@
       ],
       "locations": [
         "北京"
+      ]
+    },
+    {
+      "builtinKey": "15d3e3e7-62ef-4898-a5b0-21eb65e35bac",
+      "name": "星海图",
+      "companyNature": null,
+      "careerUrl": "https://galaxea-ai.com/zh/jobs.html",
+      "aliases": [
+        "Galaxea AI",
+        "星海图（北京）人工智能科技股份有限公司"
+      ],
+      "industryKeys": [
+        "b8b0affa-c4d9-4471-b7b1-ea111545c065",
+        "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
+      ],
+      "locations": []
+    },
+    {
+      "builtinKey": "91e2ef7a-84b4-4363-8070-765bda0ef778",
+      "name": "逐际动力",
+      "companyNature": null,
+      "careerUrl": "https://career.limxdynamics.com/",
+      "aliases": [
+        "LimX Dynamics",
+        "深圳逐际动力科技有限公司"
+      ],
+      "industryKeys": [
+        "b8b0affa-c4d9-4471-b7b1-ea111545c065",
+        "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
+      ],
+      "locations": [
+        "深圳"
+      ]
+    },
+    {
+      "builtinKey": "db2f1f5b-4b16-4d29-88b8-eb78a8097e66",
+      "name": "面壁智能",
+      "companyNature": null,
+      "careerUrl": "https://modelbest.jobs.feishu.cn/",
+      "aliases": [
+        "ModelBest",
+        "北京面壁智能科技股份有限公司"
+      ],
+      "industryKeys": [
+        "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
+      ],
+      "locations": [
+        "北京"
+      ]
+    },
+    {
+      "builtinKey": "4f18f225-e1e9-46f4-b7ea-fc687f6da008",
+      "name": "生数科技",
+      "companyNature": null,
+      "careerUrl": "https://shengshu.jobs.feishu.cn/index",
+      "aliases": [
+        "北京生数科技股份有限公司"
+      ],
+      "industryKeys": [
+        "f304ddeb-3162-4dd4-9f5c-00ae2d501c52"
+      ],
+      "locations": []
+    },
+    {
+      "builtinKey": "5d71593d-70cb-4fce-9034-7ace0a339941",
+      "name": "映恩生物",
+      "companyNature": null,
+      "careerUrl": "https://www.dualitybiologics.com/join/index.html",
+      "aliases": [
+        "DualityBio",
+        "Duality Biotherapeutics"
+      ],
+      "industryKeys": [
+        "e20e6089-4139-4ea5-b50f-4e949226292d"
+      ],
+      "locations": [
+        "上海",
+        "苏州",
+        "北京"
+      ]
+    },
+    {
+      "builtinKey": "b0401c57-cfa0-4b7e-9e9e-95b77de677f4",
+      "name": "霸王茶姬",
+      "companyNature": null,
+      "careerUrl": "https://jobs.chagee.com/index/m/",
+      "aliases": [
+        "CHAGEE",
+        "四川茶姬企业管理有限公司"
+      ],
+      "industryKeys": [
+        "33d5d9cf-0589-402c-abfd-9aa2f30c0fc6"
+      ],
+      "locations": [
+        "成都"
       ]
     }
   ]

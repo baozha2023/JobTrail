@@ -137,13 +137,19 @@ try {
         if (!saved) {
           const statuses = await page.evaluate(() => window.zhijiApi.statuses.list())
           saved = await page.evaluate(
-            ({ job, statusId }) =>
-              window.zhijiApi.discovery.save({
+            async ({ job, statusId }) => {
+              const companies = window.zhijiApi.companies
+              const existing = (await companies.list()).find(
+                (company) => company.name === job.company,
+              )
+              const companyId = (existing ?? (await companies.create({ name: job.company }))).id
+              return window.zhijiApi.discovery.save({
                 jobId: job.id,
                 observationId: job.observationId,
-                newCompanyName: job.company,
+                companyId,
                 statusId,
-              }),
+              })
+            },
             { job, statusId: statuses[0].id },
           )
           item.saved = true

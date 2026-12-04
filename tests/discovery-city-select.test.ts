@@ -9,6 +9,14 @@ import enUs from '../src/renderer/locales/en-us'
 import { i18n } from '../src/renderer/i18n'
 
 const cityNamesEn: Readonly<Record<string, string>> = enUs.discoveryCities
+const inactiveDiscoveryProps = {
+  active: false,
+  companies: [],
+  statuses: [],
+  resumes: [],
+  loadCompanies: async () => {},
+  loadManagedCompanies: async () => {},
+}
 
 // Install before Naive UI initializes its shared observer; jsdom has no layout engine.
 const { MockResizeObserver } = vi.hoisted(() => {
@@ -80,7 +88,7 @@ it('searches both languages in the real selector and translates labels without c
   })
   const wrapper = mount(JobDiscoveryView, {
     attachTo: document.body,
-    props: { active: false, companies: [], statuses: [], resumes: [] },
+    props: inactiveDiscoveryProps,
     global: { plugins: [i18n] },
   })
   const select = () => wrapper.findComponent(NSelect)
@@ -146,7 +154,7 @@ it('replaces the real city input on site changes, clearing both the selection an
   })
   const wrapper = mount(JobDiscoveryView, {
     attachTo: document.body,
-    props: { active: false, companies: [], statuses: [], resumes: [] },
+    props: inactiveDiscoveryProps,
     global: { plugins: [i18n] },
   })
   try {
@@ -198,7 +206,7 @@ it('keeps city choices unique when opening, searching and scrolling the real sel
   const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const wrapper = shallowMount(JobDiscoveryView, {
     attachTo: document.body,
-    props: { active: false, companies: [], statuses: [], resumes: [] },
+    props: inactiveDiscoveryProps,
     global: { plugins: [i18n] },
   })
   const updateValue = vi.fn()

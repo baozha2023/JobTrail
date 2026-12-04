@@ -48,7 +48,7 @@ let config: ConfigService
 let container: ReturnType<typeof createServiceContainer>
 try {
   config = new ConfigService(paths)
-  container = createServiceContainer(paths, false)
+  container = createServiceContainer(paths, false, { config })
 } catch (error) {
   if (error instanceof ConfigLoadError || error instanceof DatabaseVersionError) {
     captureError(error, { operation: 'mcp.initialize' })

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import logoUrl from '../../../resource/icon.png'
+import { isCompanyRead as isCompanyReadAt } from '../../shared/company-read'
 import {
   darkTheme,
   enUS,
@@ -307,6 +308,8 @@ const {
   selectedCompanyIndustryId,
   selectedCompanyLocations,
   selectedCompanyNatures,
+  companyOnlyRead,
+  companyOnlyFavorite,
   companyAliasInput,
   companyForm,
   showIndustryModal,
@@ -810,11 +813,11 @@ function formatDate(timestamp: number | null): string {
 }
 
 function isCompanyRead(company: Company): boolean {
-  if (company.lastReadAt === null) return false
-  const validityMonths = config.value?.companyReadValidityMonths ?? 3
-  const validUntil = new Date(company.lastReadAt)
-  validUntil.setMonth(validUntil.getMonth() + validityMonths)
-  return currentTime.value < validUntil.getTime()
+  return isCompanyReadAt(
+    company.lastReadAt,
+    config.value?.companyReadValidityMonths ?? 3,
+    currentTime.value,
+  )
 }
 
 function orderControls<T extends { id: number }>(
@@ -1176,11 +1179,17 @@ let removeExternalDataChangeListener: (() => void) | undefined
 let readStatusTimer: number | undefined
 let removePreferredColorSchemeListener: (() => void) | undefined
 let removeCatalogProgressListener: (() => void) | undefined
+watch([activeView, () => config.value?.companyReadValidityMonths], () => {
+  if (activeView.value === 'companies' && companyOnlyRead.value)
+    void loadManagedCompanies().catch(showError)
+})
 onMounted(() => {
   void agentStore.start().catch(showError)
   window.addEventListener('resize', updateViewportWidth)
   readStatusTimer = window.setInterval(() => {
     currentTime.value = Date.now()
+    if (activeView.value === 'companies' && companyOnlyRead.value)
+      void loadManagedCompanies().catch(showError)
   }, 60_000)
   removeReminderClickListener = window.zhijiApi.calendar.onReminderClick((notification) => {
     void openCalendarEventFromReminder(notification)
@@ -1317,11 +1326,16 @@ onBeforeUnmount(() => {
               v-show="activeView === 'discovery'"
               :active="activeView === 'discovery'"
               :tour-active="tourActive"
-              :companies="companies"
+              v-model:companies="companies"
               :statuses="statuses"
               :resumes="resumes"
+              :load-companies="loadCompanies"
+              :load-managed-companies="loadManagedCompanies"
               @saved="onDiscoveredJobSaved"
+              @open-opportunity="openOpportunity"
+              @success="message.success($event)"
               @warning="message.warning($event)"
+              @error="showError"
             />
             <OpportunitiesView
               v-if="activeView === 'opportunities'"
@@ -1393,6 +1407,8 @@ onBeforeUnmount(() => {
               :search="companyManagementSearch"
               :selected-industry-id="selectedCompanyIndustryId"
               :selected-natures="selectedCompanyNatures"
+              :only-read="companyOnlyRead"
+              :only-favorite="companyOnlyFavorite"
               :nature-options="companyNatureOptions"
               @update:selected-natures="selectedCompanyNatures = $event"
               :selected-locations="selectedCompanyLocations"
@@ -1401,6 +1417,8 @@ onBeforeUnmount(() => {
               @update:search="companyManagementSearch = $event"
               @update:selected-industry-id="selectedCompanyIndustryId = $event"
               @update:selected-locations="selectedCompanyLocations = $event"
+              @update:only-read="companyOnlyRead = $event"
+              @update:only-favorite="companyOnlyFavorite = $event"
             />
             <SettingsView
               @restart-tour="restartTour"

@@ -2,13 +2,14 @@ import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import process from 'node:process'
+import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { spawn, spawnSync } from 'node:child_process'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { chromium } from 'playwright'
 import { encodeTestConfig, decodeTestConfig } from './config-test-helpers.mjs'
-import { linkPackagedProgram, withoutSystemEdge } from './packaged-test-helpers.mjs'
+import { createTextPdf, linkPackagedProgram, withoutSystemEdge } from './packaged-test-helpers.mjs'
 
 const packageVersion = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')).version
 const inheritedEnvironment = Object.fromEntries(
@@ -175,6 +176,136 @@ export async function smoke(name, transportOptions, clientOptions = {}) {
   }
 }
 
+// Serialized into the existing packaged Electron child so dependency resolution
+// and PDF rendering exercise the archive, including its unpacked native modules.
+async function checkPackagedArchive() {
+  const assert = require('node:assert/strict')
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const { createRequire } = require('node:module')
+  const { pathToFileURL } = require('node:url')
+  const [archive, browserPattern, sourcePdfjs, pdfData] = process.argv.slice(1)
+  const forbiddenBrowser = new RegExp(browserPattern, 'i')
+
+  for (const root of [archive, `${archive}.unpacked`]) {
+    for (const entry of fs.readdirSync(root, { recursive: true })) {
+      assert.ok(!forbiddenBrowser.test(path.basename(entry)), `Bundled browser cache: ${entry}`)
+      if (!fs.statSync(path.join(root, entry)).isFile()) continue
+      const relative = entry.replaceAll('\\', '/')
+      const sqlite = relative.match(/(?:^|\/)node_modules\/better-sqlite3\/(.+)$/)?.[1]
+      if (sqlite) {
+        assert.ok(
+          !/^(?:src\/|deps\/|binding\.gyp$)/.test(sqlite),
+          `Bundled SQLite source: ${relative}`,
+        )
+        assert.ok(
+          !sqlite.startsWith('build/') || sqlite === 'build/Release/better_sqlite3.node',
+          `Bundled SQLite build artifact: ${relative}`,
+        )
+      }
+      const velopack = relative.match(/(?:^|\/)node_modules\/velopack\/lib\/native\/(.+)$/)?.[1]
+      if (velopack)
+        assert.equal(velopack, 'velopack_nodeffi_win_x64_msvc.node', `Bundled native: ${relative}`)
+      if (relative.startsWith('node_modules/')) {
+        assert.ok(
+          !/\.(?:(?:js|cjs|mjs)|d\.(?:ts|mts|cts))\.map$/i.test(relative),
+          `Bundled debug map: ${relative}`,
+        )
+      }
+      assert.ok(
+        !/(?:^|\/)node_modules\/pdf-parse\/bin\/[^/]+\.test\.mjs$/.test(relative),
+        `Bundled PDF CLI test: ${relative}`,
+      )
+    }
+  }
+
+  function requireFile(relative, unpacked = false) {
+    const file = path.join(unpacked ? `${archive}.unpacked` : archive, relative)
+    const stat = fs.statSync(file)
+    assert.ok(stat.isFile() && stat.size > 0, `Missing or empty packaged file: ${relative}`)
+    return file
+  }
+
+  for (const relative of [
+    'node_modules/better-sqlite3/lib/index.js',
+    'node_modules/better-sqlite3/package.json',
+    'node_modules/better-sqlite3/LICENSE',
+    'node_modules/velopack/lib/index.js',
+    'node_modules/velopack/lib/load.js',
+    'node_modules/velopack/package.json',
+    'node_modules/@napi-rs/canvas/index.js',
+    'node_modules/@napi-rs/canvas/js-binding.js',
+    'node_modules/@napi-rs/canvas/package.json',
+    'node_modules/@napi-rs/canvas-win32-x64-msvc/package.json',
+    'node_modules/pdf-parse/package.json',
+    'node_modules/pdf-parse/LICENSE',
+    'node_modules/pdfjs-dist/package.json',
+    'node_modules/pdfjs-dist/LICENSE',
+    'node_modules/pdfjs-dist/legacy/build/pdf.mjs',
+    'node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
+  ]) {
+    requireFile(relative)
+  }
+  for (const relative of [
+    'node_modules/better-sqlite3/build/Release/better_sqlite3.node',
+    'node_modules/velopack/lib/native/velopack_nodeffi_win_x64_msvc.node',
+    'node_modules/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node',
+    'node_modules/@napi-rs/canvas-win32-x64-msvc/icudtl.dat',
+  ]) {
+    requireFile(relative, true)
+  }
+
+  let resourceCount = 0
+  for (const directory of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+    const source = path.join(sourcePdfjs, directory)
+    const files = fs
+      .readdirSync(source, { recursive: true })
+      .filter((entry) => fs.statSync(path.join(source, entry)).isFile())
+    assert.ok(files.length > 0, `Missing PDF resource source: ${directory}`)
+    for (const entry of files) {
+      const relative = path.join('node_modules/pdfjs-dist', directory, entry)
+      const actual = fs.readFileSync(requireFile(relative))
+      assert.ok(
+        actual.equals(fs.readFileSync(path.join(source, entry))),
+        `Changed PDF resource: ${relative}`,
+      )
+      resourceCount++
+    }
+  }
+
+  const packagedRequire = createRequire(path.join(archive, 'package.json'))
+  const pdfEntry = packagedRequire.resolve('pdf-parse')
+  assert.ok(pdfEntry.startsWith(`${archive}${path.sep}`), 'PDF parser must resolve inside app.asar')
+  requireFile(path.relative(archive, pdfEntry))
+  const worker = requireFile(
+    path.relative(archive, path.join(path.dirname(pdfEntry), 'pdf.worker.mjs')),
+  )
+  const { PDFParse } = packagedRequire('pdf-parse')
+  if (!PDFParse.isNodeJS) PDFParse.setWorker(pathToFileURL(worker).href)
+  const parser = new PDFParse({ data: Buffer.from(pdfData, 'base64') })
+  try {
+    const text = await parser.getText({ pageJoiner: '' })
+    assert.equal(text.total, 1)
+    assert.match(text.pages.map((page) => page.text).join('\n'), /Resume page 1/)
+    const screenshots = await parser.getScreenshot({
+      desiredWidth: 320,
+      first: 1,
+      imageDataUrl: false,
+      imageBuffer: true,
+    })
+    assert.equal(screenshots.total, 1)
+    assert.equal(screenshots.pages.length, 1)
+    const png = Buffer.from(screenshots.pages[0].data)
+    assert.ok(png.length > 8, 'Packaged PDF screenshot must contain PNG data')
+    assert.ok(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+  } finally {
+    await parser.destroy()
+  }
+  console.log(
+    `Packaged archive passed: native files, ${resourceCount} PDF resources, PDF text and PNG rendering`,
+  )
+}
+
 export async function smokeBrowser(executable) {
   const resources = path.join(path.dirname(executable), 'resources')
   assert.ok(!fs.existsSync(path.join(resources, 'browser')), 'Remove the stale bundled browser')
@@ -183,30 +314,29 @@ export async function smokeBrowser(executable) {
   for (const entry of fs.readdirSync(resources, { recursive: true })) {
     assert.ok(!forbidden.test(path.basename(entry)), `Bundled browser cache: ${entry}`)
   }
-  // Hermetic Playwright installs can also place browser binaries inside app.asar.
+  const hostRequire = createRequire(import.meta.url)
+  const pdfRequire = createRequire(hostRequire.resolve('pdf-parse'))
+  const sourcePdfjs = path.dirname(pdfRequire.resolve('pdfjs-dist/package.json'))
   const archiveCheck = spawnSync(
     executable,
     [
       '-e',
-      `
-    const fs = require('fs'), path = require('path');
-    const archive = process.argv[1], forbidden = new RegExp(process.argv[2], 'i');
-    for (const entry of fs.readdirSync(archive, { recursive: true })) {
-      if (forbidden.test(path.basename(entry))) throw new Error('Bundled browser cache: ' + entry);
-    }
-  `,
+      `(${checkPackagedArchive.toString()})().catch((error) => { console.error(error); process.exitCode = 1 })`,
       path.join(resources, 'app.asar'),
       forbidden.source,
+      sourcePdfjs,
+      createTextPdf(1).toString('base64'),
     ],
     {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       encoding: 'utf8',
       windowsHide: true,
-      timeout: 30000,
+      timeout: 60_000,
     },
   )
   if (archiveCheck.error) throw archiveCheck.error
   assert.equal(archiveCheck.status, 0, archiveCheck.stderr)
+  if (archiveCheck.stdout.trim()) console.log(archiveCheck.stdout.trim())
   const browser = await chromium.launch({
     channel: 'msedge',
     headless: true,

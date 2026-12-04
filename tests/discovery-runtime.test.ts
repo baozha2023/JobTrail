@@ -253,7 +253,7 @@ function fixture(window?: BrowserWindow, authenticated = true) {
       chatUploads: path.join(root, 'chat-uploads'),
     },
     true,
-    false,
+    { recoverDeletes: false },
   )
   const service = container.services.discovery,
     browserLoading = vi.fn(),
@@ -2055,7 +2055,7 @@ it('collects mixed Nowcoder pages through the runtime, deduplicates and saves th
     salary: '200-300元/天',
     detailReadAt: null,
   })
-  const saved = await f.service.save({
+  const saved = f.service.saveSync({
     jobId: selected.id,
     observationId: selected.observationId,
     newCompanyName: selected.company,
@@ -2068,7 +2068,7 @@ it('collects mixed Nowcoder pages through the runtime, deduplicates and saves th
     location: '上海',
   })
   expect(
-    await f.service.save({
+    f.service.saveSync({
       jobId: selected.id,
       newCompanyName: '不应再次创建',
       statusId: f.container.services.statuses.list()[0].id,
@@ -2171,7 +2171,7 @@ it('requires NCSS login, consumes short pages until empty and never persists wro
     ),
   ).toBe(true)
   const job = view.items[0]
-  const saved = await f.service.save({
+  const saved = f.service.saveSync({
     jobId: job.id,
     observationId: job.observationId,
     newCompanyName: job.company,

@@ -2,6 +2,7 @@
 import { h } from 'vue'
 import {
   NCard,
+  NCheckbox,
   NDataTable,
   NInput,
   NSelect,
@@ -25,12 +26,16 @@ defineProps<{
   industryOptions: CascaderOption[]
   selectedLocations: string[]
   locationOptionsRevision: number
+  onlyRead: boolean
+  onlyFavorite: boolean
 }>()
 const emit = defineEmits<{
   'update:selectedNatures': [value: CompanyNature[]]
   'update:search': [value: string]
   'update:selectedIndustryId': [value: number | null]
   'update:selectedLocations': [value: string[]]
+  'update:onlyRead': [value: boolean]
+  'update:onlyFavorite': [value: boolean]
 }>()
 
 const industryFilterMenuProps = { class: 'company-industry-filter-menu' }
@@ -86,6 +91,20 @@ function renderIndustryFilterLabel(option: CascaderOption) {
           :revision="locationOptionsRevision"
           @update:value="emit('update:selectedLocations', $event)"
         />
+        <n-checkbox
+          class="company-read-filter"
+          :checked="onlyRead"
+          @update:checked="emit('update:onlyRead', $event)"
+        >
+          {{ $t('management.readTag') }}
+        </n-checkbox>
+        <n-checkbox
+          class="company-favorite-filter"
+          :checked="onlyFavorite"
+          @update:checked="emit('update:onlyFavorite', $event)"
+        >
+          {{ $t('management.favoriteTag') }}
+        </n-checkbox>
       </n-space>
     </n-card>
     <n-card bordered class="table-card"

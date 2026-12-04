@@ -145,6 +145,8 @@ function fixture(saved = structuredClone(CONFIG_V2_DEFAULTS), realDiscovery = fa
                         companies: [],
                         statuses: [],
                         resumes: [],
+                        loadCompanies: async () => {},
+                        loadManagedCompanies: async () => {},
                       }),
                     ]
                   : discoveryTourSteps.map((step) =>

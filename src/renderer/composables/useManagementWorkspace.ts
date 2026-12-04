@@ -47,6 +47,8 @@ export function useManagementWorkspace(options: ManagementWorkspaceOptions) {
   const selectedCompanyIndustryId = ref<number | null>(null)
   const selectedCompanyLocations = ref<string[]>([])
   const selectedCompanyNatures = ref<CompanyNature[]>([])
+  const companyOnlyRead = ref(false)
+  const companyOnlyFavorite = ref(false)
   const managedCompanies = ref<Company[]>([])
   const managedCompaniesLoading = ref(false)
   const managedCompanyTotal = ref(0)
@@ -86,6 +88,8 @@ export function useManagementWorkspace(options: ManagementWorkspaceOptions) {
         industryId: selectedCompanyIndustryId.value,
         locations: [...selectedCompanyLocations.value],
         companyNatures: [...selectedCompanyNatures.value],
+        ...(companyOnlyRead.value ? { onlyRead: true } : {}),
+        ...(companyOnlyFavorite.value ? { onlyFavorite: true } : {}),
       })
       if (request !== managedCompanyRequest) return
       managedCompanies.value = result.items
@@ -378,6 +382,8 @@ export function useManagementWorkspace(options: ManagementWorkspaceOptions) {
       selectedCompanyIndustryId,
       selectedCompanyLocations,
       selectedCompanyNatures,
+      companyOnlyRead,
+      companyOnlyFavorite,
     ],
     (_value, previous) => {
       managedCompanyPage.value = 1
@@ -387,6 +393,8 @@ export function useManagementWorkspace(options: ManagementWorkspaceOptions) {
         previous[0] === companyManagementSearch.value &&
         previous[2] === selectedCompanyLocations.value &&
         previous[3] === selectedCompanyNatures.value &&
+        previous[4] === companyOnlyRead.value &&
+        previous[5] === companyOnlyFavorite.value &&
         selectedCompanyIndustryId.value === null &&
         previous[1] !== null &&
         !options.industries.value.some((item) => item.id === previous[1])
@@ -409,6 +417,8 @@ export function useManagementWorkspace(options: ManagementWorkspaceOptions) {
     selectedCompanyIndustryId,
     selectedCompanyLocations,
     selectedCompanyNatures,
+    companyOnlyRead,
+    companyOnlyFavorite,
     companyAliasInput,
     companyForm,
     showIndustryModal,

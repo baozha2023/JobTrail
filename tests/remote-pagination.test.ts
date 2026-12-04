@@ -43,8 +43,12 @@ describe('remote table pagination', () => {
         search: '',
         selectedIndustryId: null,
         industryOptions: [],
+        selectedNatures: [],
+        natureOptions: [],
         selectedLocations: [],
         locationOptionsRevision: 0,
+        onlyRead: false,
+        onlyFavorite: false,
       },
       global,
     })

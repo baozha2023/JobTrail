@@ -194,6 +194,8 @@ const companySearchArgs = z.strictObject({
   locations: companyLocationsInputSchema.optional(),
   keyword: z.string().optional(),
   industryId: positiveIdSchema.nullable().optional(),
+  onlyRead: z.boolean().optional(),
+  onlyFavorite: z.boolean().optional(),
   page: pageSchema,
   pageSize: pageSizeSchema,
 })
@@ -594,7 +596,7 @@ export const MCP_TOOLS: readonly McpToolDescriptor[] = [
     name: 'search_companies',
     title: 'Search companies',
     description:
-      'Search companies by name or alias, industry, company natures, and exact office location labels. Select from the six dictionary codes; multiple natures match any selected code and exclude unfilled values. Omitted or empty arrays do not filter. Combine filter groups using AND.',
+      'Search companies by name or alias, industry, company natures, exact office location labels, current read status, and favorites. Select from the six dictionary codes; multiple natures match any selected code and exclude unfilled values. Omitted or empty arrays do not filter. Set onlyRead or onlyFavorite to true to enable each filter; false or omission does not filter. Read validity follows the configured period. Combine filter groups using AND.',
     readOnly: true,
     inputSchema: companySearchArgs,
     outputSchema: pageOutput(companySchema),

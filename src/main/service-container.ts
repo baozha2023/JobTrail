@@ -2,7 +2,7 @@ import { JobDiscoveryService } from './discovery/service'
 import { DiscoveryRepository } from './discovery/repository'
 import { ExamService } from './services/exam-service'
 import { ExamRepository } from './repositories/exam-repository'
-import type { AppPaths } from './config'
+import { DEFAULT_CONFIG, type AppPaths, type ConfigService } from './config'
 import { DatabaseManager } from './database'
 import { FileStorageService } from './file-storage'
 import { CalendarEventRepository } from './repositories/calendar-event-repository'
@@ -43,7 +43,7 @@ export interface Services {
 export function createServiceContainer(
   paths: AppPaths,
   allowBuiltinEdit: boolean,
-  recoverDeletes = true,
+  { config, recoverDeletes = true }: { config?: ConfigService; recoverDeletes?: boolean } = {},
 ): {
   database: DatabaseManager
   unitOfWork: UnitOfWork
@@ -57,7 +57,13 @@ export function createServiceContainer(
     return {
       database,
       unitOfWork,
-      services: createServices(unitOfWork, database, files, allowBuiltinEdit),
+      services: createServices(
+        unitOfWork,
+        database,
+        files,
+        allowBuiltinEdit,
+        config && (() => config.get().companyReadValidityMonths),
+      ),
     }
   } catch (error) {
     database.close()
@@ -70,6 +76,7 @@ export function createServices(
   database: DatabaseManager,
   files: FileStorageService,
   allowBuiltinEdit: boolean,
+  getReadValidityMonths: () => number = () => DEFAULT_CONFIG.companyReadValidityMonths,
 ): Services {
   const statusRepository = new StatusRepository(database.db)
   const industryRepository = new IndustryRepository(database.db)
@@ -88,6 +95,7 @@ export function createServices(
       companyRepository,
       industryRepository,
       allowBuiltinEdit,
+      getReadValidityMonths,
     ),
     companyCatalog: new CompanyCatalogService(
       unitOfWork,

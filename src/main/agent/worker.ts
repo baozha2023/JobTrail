@@ -69,7 +69,10 @@ parentPort.on('message', (message) => {
   if (request.kind === 'init') {
     try {
       const config = new ConfigService(request.paths)
-      const container = createServiceContainer(request.paths, false, false)
+      const container = createServiceContainer(request.paths, false, {
+        config,
+        recoverDeletes: false,
+      })
       database = container.database
       agent = new AgentService(
         request.paths,

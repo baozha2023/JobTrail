@@ -41,6 +41,7 @@ export class CompanyService {
     private readonly repository: CompanyRepository,
     private readonly industries: IndustryRepository,
     private readonly allowBuiltinEdit: boolean,
+    private readonly getReadValidityMonths: () => number,
   ) {}
 
   listNatures() {
@@ -56,6 +57,10 @@ export class CompanyService {
 
   search(query: CompanyQuery): PageResult<Company> {
     assertPageQuery(query)
+    if (query.onlyRead !== undefined && typeof query.onlyRead !== 'boolean')
+      throw new AppServiceError('VALIDATION_ERROR', '仅已读格式无效')
+    if (query.onlyFavorite !== undefined && typeof query.onlyFavorite !== 'boolean')
+      throw new AppServiceError('VALIDATION_ERROR', '仅已收藏格式无效')
     const companyNatures =
       query.companyNatures === undefined ? undefined : companyNaturesInput(query.companyNatures)
     companyNatures?.forEach((value) => this.validateNature(value))
@@ -64,12 +69,16 @@ export class CompanyService {
       if (!this.industries.get(query.industryId))
         throw new AppServiceError('NOT_FOUND', '行业分类不存在')
     }
-    const result = this.repository.search({
-      ...query,
-      companyNatures,
-      keyword: query.keyword?.trim(),
-      locations: query.locations === undefined ? undefined : companyLocationsInput(query.locations),
-    })
+    const result = this.repository.search(
+      {
+        ...query,
+        companyNatures,
+        keyword: query.keyword?.trim(),
+        locations:
+          query.locations === undefined ? undefined : companyLocationsInput(query.locations),
+      },
+      query.onlyRead ? { months: this.getReadValidityMonths(), now: Date.now() } : null,
+    )
     return {
       items: result.items,
       total: result.total,

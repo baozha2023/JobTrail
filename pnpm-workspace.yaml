@@ -9,12 +9,18 @@ minimumReleaseAgeExclude:
   - http-cache-semantics@4.3.0
   - source-map-js@1.2.2
   - electron@43.8.10
+  - tar@8.0.5
 
 overrides:
-  # GHSA-3g3m-2fjr-6pw4: stop filesystem traversal after cancellation.
-  'glob@>=9 <14.0.2': 14.0.2
-  # GHSA-g3hv-75wg-m249: bound glob pattern preprocessing.
-  'minimatch@>=7 <11.0.1': 11.0.1
+  # GHSA-3g3m-2fjr-6pw4 and GHSA-qxr8-q827-836c.
+  'glob@>=9 <14.0.6': 14.0.6
+  # GHSA-g3hv-75wg-m249, GHSA-cf2h-pxjq-68xw and GHSA-c859-jr93-m5j4.
+  'minimatch@>=7 <11.0.8': 11.0.8
+  # GHSA-ghv9-86vm-4v8m: fix Windows batch command argument handling.
+  'cross-spawn@>=7 <7.1.0': 7.1.0
+  # Archive parsing fixes through GHSA-p4w4-63wp-74wq. Only the Windows build chain uses this override.
+  'app-builder-lib>tar@^7': 8.0.5
+  'node-gyp>tar@^7': 8.0.5
   'zod@>=4 <4.6.6': 4.6.6
   'node-gyp>undici': 6.29.1
   'undici@>=7 <7.30.1': 7.30.1
@@ -28,3 +34,6 @@ overrides:
   'source-map-js@>=1 <1.2.2': 1.2.2
   # GHSA-hp3w-g68c-fv3c: remove the vulnerable roarr/sprintf-js chain.
   '@electron/get@3.1.0>global-agent': 4.1.3
+
+patchedDependencies:
+  node-gyp@12.4.0: patches/node-gyp@12.4.0.patch

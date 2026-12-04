@@ -252,7 +252,7 @@ try {
       .count(),
     1,
   )
-  await page.getByRole('button', { name: '薪资筛选', exact: true }).click()
+  await page.getByRole('button', { name: '更多筛选', exact: true }).click()
   assert.equal(await page.locator('.discovery-filters input').count(), 2)
   assert.equal(await page.getByPlaceholder('公司关键词', { exact: true }).count(), 0)
   // Only seed this fresh test installation; no requests to recruitment sites are needed.
@@ -610,7 +610,7 @@ try {
     (await page.locator('.discovery-source-warnings').innerText()).includes('页面解析未完成'),
   )
   const filterBounds = await buttons
-    .getByRole('button', { name: '薪资筛选', exact: true })
+    .getByRole('button', { name: '更多筛选', exact: true })
     .boundingBox()
   const warningBounds = await warning.boundingBox()
   assert.ok(

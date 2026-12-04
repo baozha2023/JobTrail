@@ -11,6 +11,7 @@ import type {
 import { mapCompany, type CompanyAliasRow, type CompanyRow } from './row-mappers'
 import { containsLikePattern } from './sql'
 import type { CompanyLocationRepository } from './company-location-repository'
+import { isCompanyRead } from '../../shared/company-read'
 
 type SqliteDatabase = InstanceType<typeof Database>
 
@@ -26,7 +27,11 @@ export class CompanyRepository {
   constructor(
     private readonly db: SqliteDatabase,
     private readonly locations: CompanyLocationRepository,
-  ) {}
+  ) {
+    this.db.function('company_is_read', (lastReadAt: number | null, months: number, now: number) =>
+      Number(isCompanyRead(lastReadAt, months, now)),
+    )
+  }
 
   listNatures(): CompanyNatureOption[] {
     return this.db
@@ -44,9 +49,17 @@ export class CompanyRepository {
     return this.locations.search(query)
   }
 
-  search(query: CompanyQuery): { items: Company[]; total: number } {
+  search(
+    query: CompanyQuery,
+    readValidity: { months: number; now: number } | null,
+  ): { items: Company[]; total: number } {
     const clauses: string[] = []
     const params: Array<string | number> = []
+    if (readValidity) {
+      clauses.push('company_is_read(c.last_read_at, ?, ?) = 1')
+      params.push(readValidity.months, readValidity.now)
+    }
+    if (query.onlyFavorite) clauses.push('c.is_favorite = 1')
     if (query.companyNatures?.length) {
       clauses.push('c.company_nature IN (SELECT value FROM json_each(?))')
       params.push(JSON.stringify(query.companyNatures))

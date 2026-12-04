@@ -94,6 +94,7 @@ it('uses the database options in real selects, saves/clears nature and ignores s
       :selected-industry-id="null" :industry-options="[]" :selected-locations="[]"
       :location-options-revision="0" :nature-options="companyNatureOptions"
       :selected-natures="selectedCompanyNatures"
+      :only-read="false" :only-favorite="false"
       @update:selected-natures="selectedCompanyNatures = $event"
     /></div>`),
   })

@@ -689,7 +689,7 @@ describe('durable discovery and transactional save', () => {
   })
   it.each(['custom', 'built-in'] as const)(
     'rejects a duplicate %s company without saving and allows retry with its ID',
-    (kind) => {
+    async (kind) => {
       const c = fixture()
       try {
         const s = c.services.discovery,
@@ -720,7 +720,18 @@ describe('durable discovery and transactional save', () => {
         expect(c.services.opportunities.list()).toEqual(opportunities)
         expect(r.saved(discovered.id)).toBeNull()
 
-        const saved = s.saveSync({ jobId: discovered.id, companyId: company.id, statusId })
+        const desktopInput = {
+          jobId: discovered.id,
+          observationId: discovered.observationId,
+          companyId: company.id,
+          statusId,
+        }
+        const oldDesktopInput = { ...desktopInput, newCompanyName: '不得通过桌面保存创建公司' }
+        await expect(s.save(oldDesktopInput)).rejects.toThrow()
+        await expect(s.save({ ...desktopInput, observationId: 0 })).rejects.toThrow()
+        expect(r.saved(discovered.id)).toBeNull()
+
+        const saved = await s.save(desktopInput)
         expect(saved.alreadySaved).toBe(false)
         expect(c.services.opportunities.get(saved.opportunityId).companyId).toBe(company.id)
         expect(c.services.companies.list()).toEqual(companies)

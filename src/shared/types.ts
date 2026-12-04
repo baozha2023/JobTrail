@@ -464,6 +464,8 @@ export interface CompanyQuery extends PageQuery {
   keyword?: string
   industryId?: number | null
   locations?: string[]
+  onlyRead?: boolean
+  onlyFavorite?: boolean
 }
 
 export interface CompanyLocationQuery extends PageQuery {

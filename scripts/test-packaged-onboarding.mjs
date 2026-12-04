@@ -90,6 +90,12 @@ async function verifyNativePage() {
     win.webContents.setZoomFactor(1)
   })
   await page.evaluate(() => window.zhijiApi.config.update({ locale: 'zh-CN', themeMode: 'light' }))
+  const existingCompanyName = '发现页已有合成公司'
+  const companyAlias = '发现页测试别名'
+  await page.evaluate(
+    ({ name, alias }) => window.zhijiApi.companies.create({ name, aliases: [alias] }),
+    { name: existingCompanyName, alias: companyAlias },
+  )
   await page.reload()
   const platform = (await page.evaluate(() => window.zhijiApi.discovery.status())).find(
     (item) => item.platform === 'boss',
@@ -246,6 +252,98 @@ async function verifyNativePage() {
   await waitFor(async () => (await nativeState())?.visible, 'native job page restored')
   assert.deepEqual(await nativeState(), original)
   assert.equal((await page.evaluate(() => window.zhijiApi.discovery.history(1))).total, 1)
+
+  const toolbar = page.locator('.discovery-browser-toolbar')
+  const editor = page.locator('.opportunity-modal')
+  const add = toolbar.getByRole('button', { name: '加入求职记录', exact: true })
+  await add.click()
+  const saveForm = page.locator('.discovery-save-form')
+  const companySelect = saveForm.locator('.n-select').first()
+  const companyInput = companySelect.locator('input')
+  async function chooseCompany(search, option) {
+    await companySelect.click()
+    await companyInput.fill(search)
+    await page.locator('.n-base-select-menu:visible').getByText(option, { exact: true }).waitFor()
+    await page.mouse.move(2, 2)
+    await companyInput.press('Enter')
+  }
+  await chooseCompany(companyAlias, existingCompanyName)
+  await companySelect.getByText(existingCompanyName, { exact: true }).waitFor()
+  assert.equal(
+    await page.evaluate(
+      async (alias) =>
+        (await window.zhijiApi.companies.list()).some((company) => company.name === alias),
+      companyAlias,
+    ),
+    false,
+  )
+
+  const newCompanyName = '发现页快捷新增合成公司'
+  await chooseCompany(newCompanyName, `＋ 新增公司：${newCompanyName}`)
+  await companySelect.getByText(newCompanyName, { exact: true }).waitFor()
+  const created = await page.evaluate(
+    async (name) =>
+      (await window.zhijiApi.companies.list()).find((company) => company.name === name),
+    newCompanyName,
+  )
+  assert.ok(created)
+  assert.equal(created.isBuiltin, false)
+  await page.locator('.n-card').filter({ has: saveForm }).locator('.n-card-header__close').click()
+  await saveForm.waitFor({ state: 'hidden' })
+  assert.equal(
+    (await page.evaluate(() => window.zhijiApi.opportunities.search({ page: 1, pageSize: 10 })))
+      .total,
+    0,
+  )
+  assert.equal(
+    (await page.evaluate((id) => window.zhijiApi.companies.get(id), created.id)).name,
+    newCompanyName,
+  )
+  await add.click()
+  await chooseCompany(newCompanyName, newCompanyName)
+  await companySelect.getByText(newCompanyName, { exact: true }).waitFor()
+  await page.getByRole('button', { name: '确认保存', exact: true }).click()
+  const open = toolbar.getByRole('button', { name: '打开求职记录', exact: true })
+  await open.waitFor()
+  await saveForm.waitFor({ state: 'hidden' })
+  assert.equal(await editor.isVisible(), false)
+  await waitFor(async () => (await nativeState())?.visible, 'native job page restored after saving')
+
+  await open.focus()
+  await page.keyboard.press('Enter')
+  await editor.waitFor()
+  assert.equal(await editor.locator('.n-card-header__main').innerText(), '编辑求职记录')
+  await waitFor(
+    async () => (await nativeState())?.visible === false,
+    'native job page hidden by the opportunity editor',
+  )
+  const notes = '通过发现页编辑的备注'
+  await editor.getByPlaceholder('请输入备注（可选）').fill(notes)
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await editor.waitFor({ state: 'hidden' })
+  await waitFor(
+    async () => (await nativeState())?.visible,
+    'native job page restored after editing',
+  )
+  assert.deepEqual(await nativeState(), original)
+  assert.equal(await page.locator('.page-header h1').innerText(), '岗位发现')
+  const selected = page.locator('.discovery-job.selected')
+  assert.match(await selected.innerText(), /已加入求职记录/)
+
+  const { items } = await page.evaluate(() =>
+    window.zhijiApi.opportunities.search({ page: 1, pageSize: 10 }),
+  )
+  assert.equal(items.length, 1)
+  assert.equal(items[0].companyId, created.id)
+  assert.equal(items[0].notes, notes)
+  await page.evaluate((id) => window.zhijiApi.opportunities.delete(id), items[0].id)
+  await open.click()
+  await page.getByText('这条求职记录已被删除', { exact: true }).waitFor()
+  await add.waitFor()
+  assert.doesNotMatch(await selected.innerText(), /已加入求职记录/)
+  assert.equal(await editor.isVisible(), false)
+  await add.click()
+  await saveForm.waitFor()
 }
 try {
   await launch()
@@ -344,7 +442,7 @@ try {
   assert.deepEqual(errors, [])
   assert.equal(await page.locator('.n-message--error').count(), 0)
   console.log(
-    'PASS: packaged tours, resume, independent progress, modal navigation, empty/offline discovery, theme, language, zoom, focus, restart and native page hide/restore',
+    'PASS: packaged tours, resume, independent progress, modal navigation, empty/offline discovery, theme, language, zoom, focus, restart, native page hide/restore and saved opportunity actions',
   )
 } catch (error) {
   await screenshot('onboarding-failure.png').catch(() => {})

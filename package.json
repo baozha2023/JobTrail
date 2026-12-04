@@ -1,7 +1,7 @@
 {
   "name": "zhiji",
   "productName": "职迹",
-  "version": "2.9.0",
+  "version": "2.10.0",
   "description": "职迹：本地优先的求职管理工具",
   "main": "out/main/desktop.js",
   "author": {
@@ -93,7 +93,15 @@
     ],
     "files": [
       "out/**/*",
-      "package.json"
+      "package.json",
+      "!**/node_modules/better-sqlite3/{deps,src}{,/**/*}",
+      "!**/node_modules/better-sqlite3/binding.gyp",
+      "!**/node_modules/better-sqlite3/build/!(Release){,/**/*}",
+      "!**/node_modules/better-sqlite3/build/Release/!(better_sqlite3.node){,/**/*}",
+      "!**/node_modules/velopack/lib/native/!(velopack_nodeffi_win_x64_msvc.node)",
+      "!**/node_modules/**/*.{js,cjs,mjs}.map",
+      "!**/node_modules/**/*.d.{ts,mts,cts}.map",
+      "!**/node_modules/pdf-parse/bin/*.test.mjs"
     ],
     "extraResources": [
       {

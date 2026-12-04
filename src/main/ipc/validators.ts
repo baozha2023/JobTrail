@@ -323,7 +323,16 @@ export function parseCompanyQuery(value: unknown): CompanyQuery {
   const source = record(value, '公司查询')
   assertOnlyKeys(
     source,
-    ['page', 'pageSize', 'keyword', 'industryId', 'locations', 'companyNatures'],
+    [
+      'page',
+      'pageSize',
+      'keyword',
+      'industryId',
+      'locations',
+      'companyNatures',
+      'onlyRead',
+      'onlyFavorite',
+    ],
     '公司查询',
   )
   const query: CompanyQuery = {
@@ -338,6 +347,10 @@ export function parseCompanyQuery(value: unknown): CompanyQuery {
   if (keyword !== undefined) query.keyword = keyword
   if (industryId !== undefined) query.industryId = industryId
   if (source.locations !== undefined) query.locations = companyLocationsInput(source.locations)
+  const onlyRead = booleanValue(source.onlyRead, '仅已读', false)
+  const onlyFavorite = booleanValue(source.onlyFavorite, '仅已收藏', false)
+  if (onlyRead !== undefined) query.onlyRead = onlyRead
+  if (onlyFavorite !== undefined) query.onlyFavorite = onlyFavorite
   return query
 }
 

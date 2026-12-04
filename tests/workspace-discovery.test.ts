@@ -5,9 +5,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import WorkspaceView from '../src/renderer/views/WorkspaceView.vue'
 import JobDiscoveryView from '../src/renderer/views/JobDiscoveryView.vue'
 import OpportunitiesView from '../src/renderer/views/OpportunitiesView.vue'
+import CompaniesView from '../src/renderer/views/CompaniesView.vue'
 import Sidebar from '../src/renderer/layout/Sidebar.vue'
 import { useAgentStore } from '../src/renderer/stores/agent'
 import { useOpportunitiesStore } from '../src/renderer/stores/opportunities'
+import { useSettingsStore } from '../src/renderer/stores/settings'
+import { CONFIG_V2_DEFAULTS } from '../src/main/persistence/config-v2'
 import { i18n } from '../src/renderer/i18n'
 import type { Opportunity } from '../src/shared/types'
 
@@ -27,6 +30,7 @@ let wrapper: VueWrapper | undefined
 afterEach(() => {
   wrapper?.unmount()
   wrapper = undefined
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   showError.mockClear()
@@ -66,16 +70,91 @@ async function fixture() {
   await flushPromises()
   expect(showError).not.toHaveBeenCalled()
   expect(showSuccess).not.toHaveBeenCalled()
-  return { api, store: useOpportunitiesStore(pinia) }
+  return { api, store: useOpportunitiesStore(pinia), settings: useSettingsStore(pinia) }
 }
 
-it('shows a discovery save warning through the shared message API without reporting success', async () => {
-  await fixture()
-  wrapper!.findComponent(JobDiscoveryView).vm.$emit('warning', '该公司已存在')
+it('wires company checkboxes and refreshes active read filters as time and validity change', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  const { api, settings } = await fixture()
+  const sidebar = wrapper!.findComponent(Sidebar)
+  sidebar.vm.$emit('update:value', 'companies')
   await flushPromises()
-  expect(showWarning).toHaveBeenCalledExactlyOnceWith('该公司已存在')
+  const view = wrapper!.findComponent(CompaniesView)
+  expect(view.props()).toMatchObject({ onlyRead: false, onlyFavorite: false })
+  view.vm.$emit('update:onlyRead', true)
+  view.vm.$emit('update:onlyFavorite', true)
+  await flushPromises()
+  expect(view.props()).toMatchObject({ onlyRead: true, onlyFavorite: true })
+  expect(api.companies.search).toHaveBeenLastCalledWith(
+    expect.objectContaining({ onlyRead: true, onlyFavorite: true }),
+  )
+
+  api.companies.search.mockClear()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(api.companies.search).toHaveBeenCalledOnce()
+  sidebar.vm.$emit('update:value', 'settings')
+  await flushPromises()
+  api.companies.search.mockClear()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(api.companies.search).not.toHaveBeenCalled()
+
+  settings.config = {
+    ...structuredClone(CONFIG_V2_DEFAULTS),
+    companyReadValidityMonths: 1,
+    onboarding: {
+      app: { status: 'completed', stepId: null },
+      discovery: { status: 'completed', stepId: null },
+    },
+  }
+  await flushPromises()
+  expect(api.companies.search).not.toHaveBeenCalled()
+  sidebar.vm.$emit('update:value', 'companies')
+  await flushPromises()
+  expect(api.companies.search).toHaveBeenCalledOnce()
+  api.companies.search.mockClear()
+  settings.config.companyReadValidityMonths = 2
+  await flushPromises()
+  expect(api.companies.search).toHaveBeenCalledOnce()
+
+  wrapper!.findComponent(CompaniesView).vm.$emit('update:onlyRead', false)
+  await flushPromises()
+  expect(api.companies.search).toHaveBeenLastCalledWith(
+    expect.not.objectContaining({ onlyRead: true }),
+  )
+  api.companies.search.mockClear()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(api.companies.search).not.toHaveBeenCalled()
+  expect(showError).not.toHaveBeenCalled()
+})
+
+it('shows a deleted discovery record warning through the shared message API', async () => {
+  await fixture()
+  wrapper!.findComponent(JobDiscoveryView).vm.$emit('warning', '这条求职记录已被删除')
+  await flushPromises()
+  expect(showWarning).toHaveBeenCalledExactlyOnceWith('这条求职记录已被删除')
   expect(showError).not.toHaveBeenCalled()
   expect(showSuccess).not.toHaveBeenCalled()
+})
+
+it('uses the shared company refresh and messages for quick creation in discovery', async () => {
+  const { api } = await fixture()
+  const discovery = wrapper!.findComponent(JobDiscoveryView)
+  discovery.vm.$emit('error', { code: 'COMPANY_EXISTS' })
+  expect(showError).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining(i18n.global.t('error.COMPANY_EXISTS')),
+  )
+  const added = i18n.global.t('feedback.addSuccess')
+  discovery.vm.$emit('success', added)
+  expect(showSuccess).toHaveBeenCalledExactlyOnceWith(added)
+  api.companies.list.mockClear()
+  api.companies.search.mockClear()
+  const { loadCompanies, loadManagedCompanies } = discovery.props() as {
+    loadCompanies: () => Promise<void>
+    loadManagedCompanies: () => Promise<void>
+  }
+  await Promise.all([loadCompanies(), loadManagedCompanies()])
+  expect(api.companies.list).toHaveBeenCalledOnce()
+  expect(api.companies.search).toHaveBeenCalledOnce()
 })
 
 it('refreshes the records and linked options after discovery saves, retaining filters and pagination', async () => {

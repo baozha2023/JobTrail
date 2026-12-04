@@ -7,8 +7,8 @@ JobTrail is a local desktop app for managing your job search on Windows. Keep co
 ## Features
 
 - **Application tracking**: Organize job details and application progress, with links to resumes and scheduled events.
-- **Company management**: Find companies, browse career websites, manage multiple office locations and company natures, combine industry, nature and location filters, and save favorites.
-- **Job discovery (Beta)**: Search BOSS, Liepin, Zhilian, 51job, Guopin, Shixiseng, Yupao, Nowcoder, and NCSS. Sign in with QR codes, filter salaries, rank results by relevance, browse job details and search history, and save jobs as applications.
+- **Company management** supports finding companies, browsing career websites, managing office locations and company natures, and filtering by industry, nature, location, read status, and favorites.
+- **Job discovery (Beta)** supports searching BOSS, Liepin, Zhilian, 51job, Guopin, Shixiseng, Yupao, Nowcoder, and NCSS. Sign in with QR codes, filter salaries, rank results by relevance, and browse job details and search history. Add a company when saving a job and open linked applications directly from discovery.
 - **Resume management**: Keep multiple resumes and track which one you used for each application.
 - **Calendar and reminders**: Schedule interviews, assessments, and deadlines with local notifications.
 - **AI assistant**: Connect your chosen model, reference resumes and roles, assess resume fit, and generate practice exams. View context usage, compact conversations, or connect external AI tools through MCP.

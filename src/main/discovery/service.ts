@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
   startSearchSchema,
   jobDetailSchema,
+  saveDesktopJobSchema,
   saveJobSchema,
   sourceVerificationSchema,
   platformNames,
@@ -112,8 +113,8 @@ export class JobDiscoveryService implements DiscoveryApi {
   async region(input: Parameters<DiscoveryApi['region']>[0]) {
     return this.runtime().region(input)
   }
-  async save(input: z.input<typeof saveJobSchema>) {
-    return this.saveSync(input)
+  async save(input: z.input<typeof saveDesktopJobSchema>) {
+    return this.saveJob(saveDesktopJobSchema.parse(input))
   }
   savePreview(input: z.input<typeof saveJobSchema>) {
     const args = saveJobSchema.parse(input)
@@ -127,14 +128,14 @@ export class JobDiscoveryService implements DiscoveryApi {
     }
   }
   saveSync(input: z.input<typeof saveJobSchema>) {
-    const args = saveJobSchema.parse(input)
+    return this.saveJob(saveJobSchema.parse(input))
+  }
+  private saveJob(args: z.output<typeof saveJobSchema>) {
     return this.work.run(() => {
       const existing = this.repository.saved(args.jobId)
       if (existing) return { opportunityId: existing, alreadySaved: true }
       const job: DiscoveredJob = this.repository.get(args.jobId, undefined, args.observationId)
-      const companyId =
-        args.companyId ??
-        this.companies.create({ name: args.newCompanyName!, industryIds: [], locations: [] }).id
+      const companyId = args.companyId ?? this.companies.create({ name: args.newCompanyName! }).id
       const opportunity = this.opportunities.create({
         companyId,
         title: job.title,

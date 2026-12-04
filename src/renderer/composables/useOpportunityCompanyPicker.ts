@@ -1,11 +1,11 @@
 import { computed, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { SelectOption } from 'naive-ui'
-import type { CompanySummary, CreateOpportunityInput } from '../../shared/types'
+import type { CompanySummary } from '../../shared/types'
 
 interface OpportunityCompanyPickerOptions {
   companies: Ref<CompanySummary[]>
-  opportunityForm: Ref<CreateOpportunityInput>
+  opportunityForm: Readonly<Ref<{ companyId: number | null }>>
   showOpportunityModal: Ref<boolean>
   loadCompanies: () => Promise<void>
   loadManagedCompanies: () => Promise<void>

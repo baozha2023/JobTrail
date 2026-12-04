@@ -178,14 +178,23 @@ export const jobListSchema = z
     sort: z.enum(['relevance', 'salary', 'discovered']).optional(),
   })
   .refine((q) => q.page === 1 || !!q.viewId, 'Subsequent pages require viewId')
+const saveJobFields = {
+  jobId: z.string().min(1).max(100),
+  statusId: z.number().int().positive(),
+  resumeVersionId: z.number().int().positive().nullable().optional(),
+}
+const observationIdSchema = z.number().int().positive()
+export const saveDesktopJobSchema = z.strictObject({
+  ...saveJobFields,
+  observationId: observationIdSchema,
+  companyId: z.number().int().positive(),
+})
 export const saveJobSchema = z
   .strictObject({
-    jobId: z.string().min(1).max(100),
-    observationId: z.number().int().positive().optional(),
+    ...saveJobFields,
+    observationId: observationIdSchema.optional(),
     companyId: z.number().int().positive().optional(),
     newCompanyName: z.string().trim().min(1).max(200).optional(),
-    statusId: z.number().int().positive(),
-    resumeVersionId: z.number().int().positive().nullable().optional(),
   })
   .refine(
     (v) => !!v.companyId !== !!v.newCompanyName,
@@ -395,7 +404,7 @@ export interface DiscoveryApi {
   history(page: number): Promise<{ items: SearchRun[]; total: number }>
   removeHistory(ids: string[]): Promise<void>
   save(
-    input: z.input<typeof saveJobSchema>,
+    input: z.input<typeof saveDesktopJobSchema>,
   ): Promise<{ opportunityId: number; alreadySaved: boolean }>
   browser(input: z.input<typeof browserActionSchema>): Promise<void>
   region(input: BrowserRegion): Promise<void>

@@ -1,3 +1,9 @@
+import {
+  functionCall,
+  responseEvents,
+  responseUsage,
+  inputText,
+} from './responses-test-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -17,9 +23,6 @@ let application, server, releaseGeneration
 const generationGate = new Promise((resolve) => {
   releaseGeneration = resolve
 })
-function chunk(id, delta, finish_reason = null) {
-  return `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta, finish_reason }] })}\n\n`
-}
 async function until(predicate, label) {
   const end = Date.now() + 60000
   while (Date.now() < end) {
@@ -41,36 +44,24 @@ try {
   server = http.createServer(async (req, res) => {
     let body = ''
     for await (const bytes of req) body += bytes.toString()
-    const data = JSON.parse(body),
-      messages = data.messages ?? []
-    if (messages[0]?.content.includes('阅卷老师')) {
-      res.writeHead(200, { 'Content-Type': 'application/json' })
+    const data = JSON.parse(body)
+    assert.equal(req.url, '/v1/responses')
+    assert.equal(data.store, false)
+    if (inputText(data.input[0]).includes('阅卷老师')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       res.end(
-        JSON.stringify({
-          id: 'grade',
-          object: 'chat.completion',
-          created: 1,
-          model: 'mock',
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: 'assistant',
-                content: JSON.stringify({
-                  score: 88,
-                  evaluation: '解释正确，还可补充拒绝状态。',
-                  referenceAnswer: 'Promise 表示异步操作的最终完成或失败。',
-                }),
-              },
-              finish_reason: 'stop',
-            },
-          ],
-          usage: { prompt_tokens: 12, completion_tokens: 24, total_tokens: 36 },
+        responseEvents('resp_grade', {
+          text: JSON.stringify({
+            score: 88,
+            evaluation: '解释正确，还可补充拒绝状态。',
+            referenceAnswer: 'Promise 表示异步操作的最终完成或失败。',
+          }),
+          usage: responseUsage(12, 24),
         }),
       )
       return
     }
-    const results = messages.filter((m) => m.role === 'tool')
+    const results = data.input.filter((item) => item.type === 'function_call_output')
     const step = results.length
     let name, args
     if (step === 0) {
@@ -88,7 +79,7 @@ try {
       const created = results
         .map((m) => {
           try {
-            return JSON.parse(m.content)
+            return JSON.parse(m.output)
           } catch {
             return null
           }
@@ -96,10 +87,7 @@ try {
         .find((r) => r?.paper?.id)
       if (!created) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-        res.end(
-          chunk('failed', { role: 'assistant', content: 'Exam smoke failed' }, 'stop') +
-            'data: [DONE]\n\n',
-        )
+        res.end(responseEvents('resp_failed_exam', { text: 'Exam smoke failed' }))
         return
       }
       const paperId = created.paper.id
@@ -151,26 +139,14 @@ try {
       }
     }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    res.write(
-      chunk(
-        `exam-${step}`,
+    res.end(
+      responseEvents(
+        `resp_exam_${step}`,
         name
-          ? {
-              role: 'assistant',
-              tool_calls: [
-                {
-                  index: 0,
-                  id: `exam-tool-${step}`,
-                  type: 'function',
-                  function: { name, arguments: JSON.stringify(args) },
-                },
-              ],
-            }
-          : { role: 'assistant', content: '试卷已完成，请点击卡片继续作答。' },
+          ? { items: [functionCall(`exam-tool-${step}`, name, args)] }
+          : { text: '试卷已完成，请点击卡片继续作答。' },
       ),
     )
-    res.write(chunk(`exam-${step}`, {}, name ? 'tool_calls' : 'stop'))
-    res.end('data: [DONE]\n\n')
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const config = decodeTestConfig(
@@ -430,7 +406,7 @@ try {
   })
   const manifest = JSON.parse(entries['manifest.json'])
   assert.equal(manifest.schemaVersion, 1)
-  assert.equal(manifest.environment.databaseVersion, 9)
+  assert.equal(manifest.environment.databaseVersion, 10)
   assert.equal(manifest.health.degraded, false)
   assert.ok(
     Object.keys(entries).every((name) => name === 'manifest.json' || name.startsWith('logs/')),

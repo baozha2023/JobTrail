@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages'
 import type { AgentMessage, AgentUsage } from '../../shared/types'
+import { discoveryToolRunId } from '../../shared/job-discovery'
 import { ATTACHMENT_MARKER, AgentFileStore } from './files'
 import { toolDisplayArgs } from './tool-display'
 
@@ -70,8 +71,7 @@ export class AgentArchive {
             attachmentIds,
           })
         } else if (message instanceof AIMessage) {
-          const content =
-            typeof message.content === 'string' ? message.content : JSON.stringify(message.content)
+          const content = message.text
           if (content.trim())
             this.insert(`assistant:${message.id}`, conversationId, {
               id: `${message.id}:text`,
@@ -137,6 +137,13 @@ export class AgentArchive {
     })()
   }
 
+  agentCall(conversationId: string, response: AIMessage): void {
+    if (!response.id) throw new Error('模型回复缺少 ID，无法归档用量')
+    this.db.transaction(() =>
+      this.recordUsage(`agent:${response.id}`, conversationId, 'agent', usageValues(response)),
+    )()
+  }
+
   partial(conversationId: string, id: string, text: string): void {
     if (!text.trim()) return
     this.insert(`partial:${id}`, conversationId, {
@@ -164,6 +171,17 @@ export class AgentArchive {
       }
       return message
     })
+  }
+
+  hasDiscoveryRun(conversationId: string, runId: string): boolean {
+    const rows = this.db
+      .prepare("SELECT payload FROM agent_chat_events WHERE conversation_id = ? AND kind = 'tool'")
+      .iterate(conversationId) as Iterable<{ payload: string }>
+    for (const { payload } of rows) {
+      const tool = JSON.parse(payload) as Extract<AgentMessage, { role: 'tool' }>
+      if (discoveryToolRunId(tool) === runId) return true
+    }
+    return false
   }
 
   usage(

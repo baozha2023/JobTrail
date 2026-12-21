@@ -1,3 +1,10 @@
+import {
+  functionCall,
+  responseEvents,
+  responseUsage,
+  inputText,
+  type FixtureRequest,
+} from '../scripts/responses-test-fixture.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -44,62 +51,54 @@ describe('agent context and display history', () => {
     }
   })
 
-  type Request = { messages: Array<{ role: string; content: string }>; max_tokens?: number }
+  type Request = FixtureRequest
   type Reply = {
     content?: string
     inputTokens?: number
     outputTokens?: number
-    toolCalls?: unknown[]
+    items?: Record<string, unknown>[]
+    status?: 'completed' | 'incomplete'
   }
-  async function fixture(reply: (request: Request, index: number) => Reply | Promise<Reply>) {
+  async function fixture(
+    reply: (request: Request, index: number) => Reply | Promise<Reply>,
+    countInput = (_request: Request) => 7500,
+  ) {
+    const counts: Request[] = []
     const requests: Request[] = []
     const events: AgentEvent[] = []
     const server = http.createServer(async (request, response) => {
       let raw = ''
       for await (const chunk of request) raw += chunk.toString()
       const body = JSON.parse(raw) as Request
+      if (request.url === '/v1/responses/input_tokens') {
+        counts.push(body)
+        response.writeHead(200, { 'Content-Type': 'application/json' })
+        response.end(
+          JSON.stringify({ object: 'response.input_tokens', input_tokens: countInput(body) }),
+        )
+        return
+      }
+      expect(request.url).toBe('/v1/responses')
       requests.push(body)
       const result = await reply(body, requests.length)
-      const id = `usage-${requests.length}`
+      const usage =
+        result.inputTokens === undefined
+          ? null
+          : responseUsage(
+              result.inputTokens,
+              result.outputTokens ?? 20,
+              Math.floor(result.inputTokens / 2),
+              (result.outputTokens ?? 20) - 10,
+            )
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      const emit = (value: unknown) => response.write(`data: ${JSON.stringify(value)}\n\n`)
-      emit({
-        id,
-        object: 'chat.completion.chunk',
-        model: 'mock',
-        choices: [
-          {
-            index: 0,
-            delta: {
-              role: 'assistant',
-              content: result.content ?? '测试回复',
-              tool_calls: result.toolCalls,
-            },
-            finish_reason: null,
-          },
-        ],
-      })
-      emit({
-        id,
-        object: 'chat.completion.chunk',
-        model: 'mock',
-        choices: [{ index: 0, delta: {}, finish_reason: result.toolCalls ? 'tool_calls' : 'stop' }],
-      })
-      if (result.inputTokens !== undefined)
-        emit({
-          id,
-          object: 'chat.completion.chunk',
-          model: 'mock',
-          choices: [],
-          usage: {
-            prompt_tokens: result.inputTokens,
-            completion_tokens: result.outputTokens ?? 20,
-            total_tokens: result.inputTokens + (result.outputTokens ?? 20),
-            prompt_tokens_details: { cached_tokens: Math.floor(result.inputTokens / 2) },
-            completion_tokens_details: { reasoning_tokens: (result.outputTokens ?? 20) - 10 },
-          },
-        })
-      response.end('data: [DONE]\n\n')
+      response.end(
+        responseEvents(`usage-${requests.length}`, {
+          text: result.content ?? '测试回复',
+          items: result.items,
+          usage,
+          status: result.status,
+        }),
+      )
     })
     servers.push(server)
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -141,6 +140,7 @@ describe('agent context and display history', () => {
       },
       config,
       requests,
+      counts,
       events,
       async restart() {
         await agent.close()
@@ -215,16 +215,8 @@ describe('agent context and display history', () => {
         ? {
             content: '',
             inputTokens: 7000,
-            toolCalls: [
-              {
-                index: 0,
-                id: 'ask-1',
-                type: 'function',
-                function: {
-                  name: 'ask_user',
-                  arguments: JSON.stringify({ questions: [{ question: '请提供岗位要求' }] }),
-                },
-              },
+            items: [
+              functionCall('ask-1', 'ask_user', { questions: [{ question: '请提供岗位要求' }] }),
             ],
           }
         : (requested(), response),
@@ -251,8 +243,8 @@ describe('agent context and display history', () => {
     expect(new Set(counts).size).toBe(1)
     expect(counts[0]).toBeGreaterThan(9500)
     expect(
-      f.requests[1].messages.some(
-        (message) => message.role === 'tool' && message.content.includes('数据库'),
+      f.requests[1].input.some(
+        (item) => item.type === 'function_call_output' && String(item.output).includes('数据库'),
       ),
     ).toBe(true)
     expect((await f.agent.history(chat.id)).usage.contextTokens).toBeGreaterThan(9500)
@@ -263,7 +255,7 @@ describe('agent context and display history', () => {
     f.config.update({ ai: { ...f.config.get().ai, contextWindowK: 8 } })
     const chat = f.agent.create()
     await f.agent.send(chat.id, [{ kind: 'text', text: 'hello' }], [])
-    expect(f.requests[0].max_tokens).toBe(800)
+    expect(f.requests[0].max_output_tokens).toBe(800)
     const usage = (await f.agent.history(chat.id)).usage
     expect(usage).toMatchObject({ inputTokens: null, outputTokens: null, contextEstimated: true })
     expect(usage.contextTokens).toBeGreaterThan(0)
@@ -271,60 +263,91 @@ describe('agent context and display history', () => {
     const largeChat = f.agent.create()
     await expect(
       f.agent.send(largeChat.id, [{ kind: 'text', text: 'x '.repeat(7500 - firstInput) }], []),
-    ).rejects.toThrow('输入预算')
+    ).rejects.toMatchObject({ code: 'AI_CONTEXT_LIMIT' })
+    expect(f.counts).toHaveLength(1)
     expect(f.requests).toHaveLength(1)
     const failed = await f.agent.history(largeChat.id)
     expect(failed.usage.contextTokens).toBeNull()
     expect(failed.messages.at(-1)?.role).toBe('user')
   })
 
+  it('uses the endpoint count when the local estimate would reject a valid request', async () => {
+    const f = await fixture(
+      () => ({ inputTokens: 300 }),
+      () => 300,
+    )
+    f.config.update({ ai: { ...f.config.get().ai, contextWindowK: 8 } })
+    const chat = f.agent.create()
+    await f.agent.send(chat.id, [{ kind: 'text', text: 'x '.repeat(8000) }], [])
+    expect(f.counts).toHaveLength(1)
+    expect(f.requests).toHaveLength(1)
+    expect(f.counts[0].input).toEqual(f.requests[0].input)
+    expect(f.counts[0].tools).toEqual(f.requests[0].tools)
+  })
+
+  it.each([
+    ['an empty completion', []],
+    ['a tool outside the offered set', [functionCall('hidden', 'read_resume', { resumeId: 1 })]],
+  ] as const)('rejects %s before saving or executing any tool', async (_, items) => {
+    const f = await fixture(() => ({ content: '', items: [...items], inputTokens: 125 }))
+    const chat = f.agent.create()
+    await expect(f.agent.send(chat.id, [{ kind: 'text', text: '你好' }], [])).rejects.toMatchObject(
+      {
+        code: 'AI_RESPONSE_INCOMPLETE',
+      },
+    )
+    expect(f.requests).toHaveLength(1)
+    expect(f.events.some(({ kind }) => kind === 'tool-start')).toBe(false)
+    const history = await f.agent.history(chat.id)
+    expect(history.messages.map(({ role }) => role)).toEqual(['user'])
+    expect(history.usage.inputTokens).toBe(125)
+  })
+
+  it('records reported usage and skips tools when a Responses reply is incomplete', async () => {
+    const f = await fixture(() => ({
+      content: '已生成的部分正文',
+      inputTokens: 300,
+      items: [functionCall('call_incomplete', 'ask_user', { questions: [{ question: '城市？' }] })],
+      status: 'incomplete',
+    }))
+    const { id } = f.agent.create()
+    await expect(f.agent.send(id, [{ kind: 'text', text: '找岗位' }], [])).rejects.toMatchObject({
+      code: 'AI_RESPONSE_INCOMPLETE',
+    })
+    const history = await f.agent.history(id)
+    expect(history.pending).toBeNull()
+    expect(history.messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      text: '已生成的部分正文',
+      incomplete: true,
+    })
+    expect(history.usage.inputTokens).toBe(300)
+    expect(f.events.some((event) => event.kind === 'tool-start')).toBe(false)
+  })
+
   it('archives full history, compacts working memory, and persists reported usage', async () => {
     let reportedInput = 1200
-    const requests: Array<{
-      messages: Array<{ role: string; content: string }>
-      stream?: boolean
-    }> = []
+    const requests: Request[] = []
     const server = http.createServer(async (request, response) => {
       let raw = ''
       for await (const chunk of request) raw += chunk.toString()
-      const body = JSON.parse(raw) as (typeof requests)[number]
-      requests.push(body)
-      const summary = body.messages.some((message) =>
-        String(message.content).includes('请准确压缩求职对话'),
-      )
-      const content = summary ? '较早对话的可靠摘要' : '测试回复'
-      const id = `context-${requests.length}`
-      const usage = {
-        prompt_tokens: reportedInput,
-        completion_tokens: 50,
-        total_tokens: reportedInput + 50,
-        prompt_tokens_details: { cached_tokens: 200 },
-      }
-      if (body.stream) {
-        response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-        response.write(
-          `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }] })}\n\n`,
-        )
-        response.write(
-          `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
-        )
-        response.write(
-          `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [], usage })}\n\n`,
-        )
-        response.end('data: [DONE]\n\n')
-      } else {
+      const body = JSON.parse(raw) as Request
+      if (request.url === '/v1/responses/input_tokens') {
+        const tokens = JSON.stringify(body.input).includes('超长单轮') ? 7500 : reportedInput
         response.writeHead(200, { 'Content-Type': 'application/json' })
-        response.end(
-          JSON.stringify({
-            id,
-            object: 'chat.completion',
-            created: 1,
-            model: 'mock',
-            choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
-            usage,
-          }),
-        )
+        response.end(JSON.stringify({ object: 'response.input_tokens', input_tokens: tokens }))
+        return
       }
+      expect(request.url).toBe('/v1/responses')
+      requests.push(body)
+      const summary = body.input.some((item) => inputText(item).includes('请准确压缩求职对话'))
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      response.end(
+        responseEvents(`context-${requests.length}`, {
+          text: summary ? '较早对话的可靠摘要' : '测试回复',
+          usage: responseUsage(reportedInput, 50, 200),
+        }),
+      )
     })
     servers.push(server)
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -398,8 +421,8 @@ describe('agent context and display history', () => {
     expect((await agent.history(chat.id)).messages).toHaveLength(5)
     expect((await agent.history(chat.id)).usage).toEqual(afterCompact.usage)
     await agent.send(chat.id, [{ kind: 'text', text: '继续讨论' }], [])
-    expect(JSON.stringify(requests.at(-1)?.messages)).toContain('较早对话的可靠摘要')
-    expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain('我偏好远程岗位')
+    expect(JSON.stringify(requests.at(-1)?.input)).toContain('较早对话的可靠摘要')
+    expect(JSON.stringify(requests.at(-1)?.input)).not.toContain('我偏好远程岗位')
     expect((await agent.history(chat.id)).messages).toHaveLength(7)
     config.update({ ai: { ...config.get().ai, contextWindowK: 12, compactThresholdPercent: 50 } })
     reportedInput = 6500
@@ -426,9 +449,7 @@ describe('agent context and display history', () => {
       requests
         .slice(requestsBeforeBatches)
         .filter((request) =>
-          request.messages.some((message) =>
-            String(message.content).includes('请准确压缩求职对话'),
-          ),
+          request.input.some((item) => inputText(item).includes('请准确压缩求职对话')),
         ).length,
     ).toBeGreaterThan(1)
     const compactCount = (await agent.history(chat.id)).messages.filter(
@@ -437,7 +458,7 @@ describe('agent context and display history', () => {
     config.update({ ai: { ...config.get().ai, contextWindowK: 8 } })
     await expect(
       agent.send(chat.id, [{ kind: 'text', text: `超长单轮 ${'x '.repeat(7500)}` }], []),
-    ).rejects.toThrow('当前单轮内容超出上下文窗口')
+    ).rejects.toMatchObject({ code: 'AI_CONTEXT_LIMIT' })
     const afterFailure = await agent.history(chat.id)
     expect(afterFailure.messages.filter((message) => message.role === 'compact')).toHaveLength(
       compactCount,

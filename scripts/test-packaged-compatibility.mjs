@@ -27,6 +27,7 @@ const releases = [
   { version: '2.7.0', commit: '590cf80', databaseVersion: 9, configVersion: 2 },
   { version: '2.8.0', commit: 'e009564', databaseVersion: 9, configVersion: 2 },
   { version: '2.9.0', commit: 'edf48d7', databaseVersion: 9, configVersion: 2 },
+  { version: '2.10.0', commit: 'b6e0b28', databaseVersion: 9, configVersion: 2 },
 ]
 const project = path.resolve(import.meta.dirname, '..')
 const clientVersion = JSON.parse(
@@ -115,7 +116,7 @@ async function verify(root, expected) {
     },
     { root, tables: Object.keys(expected.rows) },
   )
-  assert.equal(actual.version, 9)
+  assert.equal(actual.version, 10)
   assert.deepEqual(actual.rows, {
     ...expected.rows,
     companies: expected.rows.companies.map((row) => ({
@@ -338,7 +339,7 @@ main().catch((error)=>{console.error('Historical exporter failed', error);proces
         version: release.version,
         commit: release.commit,
         scenario: 'supervised-startup-upgrade-and-second-launch',
-        databaseVersion: 9,
+        databaseVersion: 10,
         configVersion: 2,
         checks: [
           'all-settings-preserved',
@@ -373,7 +374,7 @@ main().catch((error)=>{console.error('Historical exporter failed', error);proces
       version: release.version,
       commit: release.commit,
       scenario: 'historical-export-import-restart-reexport-reimport-restart',
-      databaseVersion: 9,
+      databaseVersion: 10,
       configVersion: 2,
       checks: [
         'original-release-exporter',

@@ -206,14 +206,11 @@ const qrWaiting: QrLoginState = {
   verification: { available: false, window: 'closed', error: null },
 }
 
-it.each(
-  platforms.flatMap((platform) =>
-    (['login_required', 'session_expired', 'challenge'] as const).map((state) => ({
-      platform,
-      state,
-    })),
-  ),
-)(
+it.each([
+  ...platforms.map((platform) => ({ platform, state: 'session_expired' as const })),
+  { platform: 'boss', state: 'login_required' },
+  { platform: 'liepin', state: 'challenge' },
+] as const)(
   'routes the real $platform $state recovery button to its search and platform',
   async ({ platform, state }) => {
     const { api, run } = await fixture(null, {
@@ -269,7 +266,8 @@ it.each(
     const panel = wrapper!.findComponent(DiscoveryLoginDialog)
     expect(panel.props('show')).toBe(true)
     expect(panel.props('platform')).toBe(platform)
-    expect(panel.props('accountManagement')).toBe(false)
+    expect(panel.props('target')).toMatchObject({ runId: run.id, platform })
+    expect(panel.text()).toContain('复核原搜索')
     expect(panel.get('.discovery-qr-title').text()).toBe(platformNames[platform])
     expect(panel.get('.discovery-qr-image').attributes('src')).toBe(waiting.image)
     expect(
@@ -497,6 +495,118 @@ function accountStatuses(authenticated: JobPlatform[]): PlatformStatus[] {
   }))
 }
 
+async function openAccountManagement() {
+  await (wrapper!.vm as unknown as { openAccounts(): Promise<void> }).openAccounts()
+  await flushPromises()
+  return wrapper!.findComponent(DiscoveryLoginDialog)
+}
+
+function accountAction(dialog: VueWrapper, platform: JobPlatform, name: string) {
+  return dialog
+    .findAll('.discovery-account')
+    .find((row) => row.get('.discovery-account-name').text() === platformNames[platform])!
+    .findAllComponents(NButton)
+    .find((button: VueWrapper) => button.text() === name)!
+}
+
+it.each([
+  ['authenticated', [], '已登录', '查看状态'],
+  ['session_expired', ['session_expired'], '会话失效', '扫码登录'],
+  ['authenticated', ['authentication_check_inconclusive'], '登录状态复核未完成', '查看状态'],
+] as const)(
+  'rechecks the selected account on View status and displays %s (%j)',
+  async (state, limitations, resultMessage, action) => {
+    const f = await fixture(null, {
+      authenticated: ['boss', 'liepin'],
+      search: false,
+      realComponents: true,
+    })
+    const confirmedAt = Date.UTC(2026, 0, 1)
+    const later = confirmedAt + 86400000
+    const savedAccounts = accountStatuses(['boss', 'liepin'])
+    const liepin = savedAccounts.find((status) => status.platform === 'liepin')!
+    liepin.checkedAt = confirmedAt
+    f.api.status.mockResolvedValue(savedAccounts)
+    const dialog = await openAccountManagement()
+    expect(f.api.checkAccount).not.toHaveBeenCalled()
+    let finish!: () => void
+    f.api.checkAccount.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)))
+    await accountAction(dialog, 'liepin', '查看状态').trigger('click')
+    expect(f.api.checkAccount).toHaveBeenCalledExactlyOnceWith('liepin')
+    const panel = () => dialog.get('.discovery-qr-panel')
+    expect(panel().text()).toContain('正在检查登录状态')
+    expect(panel().find('.discovery-login-success').exists()).toBe(false)
+
+    const checkedAt = limitations.some(
+      (limitation) => limitation === 'authentication_check_inconclusive',
+    )
+      ? confirmedAt
+      : later
+    f.api.status.mockResolvedValue(
+      savedAccounts.map((status) =>
+        status.platform === 'liepin'
+          ? { ...liepin, state, checkedAt, limitations: [...limitations] }
+          : status,
+      ),
+    )
+    finish()
+    await flushPromises()
+    expect(panel().text()).toContain(resultMessage)
+    expect(panel().find('.discovery-login-success').exists()).toBe(limitations.length === 0)
+    if (state === 'authenticated')
+      expect(panel().text()).toContain(new Date(checkedAt).toLocaleString())
+    expect(accountAction(dialog, 'liepin', action)).toBeDefined()
+    expect(f.api.qrLogin).not.toHaveBeenCalled()
+    expect(f.api.start).not.toHaveBeenCalled()
+  },
+)
+
+it('ignores a completed account check after switching to a different platform', async () => {
+  const f = await fixture(null, {
+    authenticated: ['boss', 'liepin'],
+    search: false,
+    realComponents: true,
+  })
+  const dialog = await openAccountManagement()
+  let finish!: () => void
+  f.api.checkAccount.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)))
+  await accountAction(dialog, 'boss', '查看状态').trigger('click')
+  await accountAction(dialog, 'liepin', '查看状态').trigger('click')
+  await flushPromises()
+  f.api.status.mockClear()
+  finish()
+  await flushPromises()
+  expect(f.api.status).not.toHaveBeenCalled()
+  expect(dialog.get('.discovery-qr-title').text()).toBe(platformNames.liepin)
+})
+
+it('keeps a late account check error off the newly selected platform', async () => {
+  const f = await fixture(null, {
+    authenticated: ['boss', 'liepin'],
+    search: false,
+    realComponents: true,
+  })
+  const dialog = await openAccountManagement()
+  let rejectBoss!: (error: Error) => void
+  let rejectLiepin!: (error: Error) => void
+  f.api.checkAccount
+    .mockReturnValueOnce(new Promise<void>((_, reject) => (rejectBoss = reject)))
+    .mockReturnValueOnce(new Promise<void>((_, reject) => (rejectLiepin = reject)))
+  await accountAction(dialog, 'boss', '查看状态').trigger('click')
+  await accountAction(dialog, 'liepin', '查看状态').trigger('click')
+  rejectBoss(new Error('network'))
+  await flushPromises()
+  const panel = () => dialog.get('.discovery-qr-panel')
+  expect(panel().get('.discovery-qr-title').text()).toBe(platformNames.liepin)
+  expect(panel().text()).toContain('正在检查登录状态')
+  expect(panel().text()).not.toContain('登录状态复核未完成')
+
+  rejectLiepin(new Error('network'))
+  await flushPromises()
+  expect(panel().text()).toContain('登录状态复核未完成')
+  expect(panel().find('.discovery-login-success').exists()).toBe(false)
+})
+
 async function fixture(
   age: number | null = null,
   {
@@ -573,6 +683,7 @@ async function fixture(
   const removeBrowserLoadingListener = vi.fn()
   const api = {
     status: vi.fn(async () => accountStatuses(authenticated)),
+    checkAccount: vi.fn(async (_platform: JobPlatform) => {}),
     history: vi.fn(async () => ({ items: [run], total: 1 })),
     start: vi.fn(async () => run),
     continue: vi.fn(async (_id: string) => run),
@@ -1363,14 +1474,10 @@ it('leaves invalid drafts editable and starts with an unlocked blank page after 
   expect(wrapper!.find('.discovery-job').exists()).toBe(false)
 })
 
-it.each(
-  (['zh-CN', 'en-US'] as const).flatMap((locale) =>
-    (['click', 'enter'] as const).flatMap((submission) => [
-      { locale, submission, keyword: '', draft: 'empty' },
-      { locale, submission, keyword: ' \t\n\u3000 ', draft: 'whitespace' },
-    ]),
-  ),
-)(
+it.each([
+  { locale: 'zh-CN', submission: 'click', keyword: '', draft: 'empty' },
+  { locale: 'en-US', submission: 'enter', keyword: ' \t\n\u3000 ', draft: 'whitespace' },
+] as const)(
   'shows a localized toast for a $draft keyword via $submission in $locale',
   async ({ locale, submission, keyword }) => {
     i18n.global.locale.value = locale

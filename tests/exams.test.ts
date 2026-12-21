@@ -149,7 +149,7 @@ describe('practice exams', () => {
     })
     f.exam.reset(f.identity)
     expect(stored()).toEqual(expected)
-    validateDatabaseVersion(f.database.db, 9)
+    validateDatabaseVersion(f.database.db, 10)
   })
   it.each([
     { label: 'missing', value: undefined },
@@ -184,11 +184,11 @@ describe('practice exams', () => {
     expect(
       f.database.db.prepare('SELECT default_answer FROM exam_questions WHERE id=?').get(questionId),
     ).toEqual({ default_answer: null })
-    validateDatabaseVersion(f.database.db, 9)
+    validateDatabaseVersion(f.database.db, 10)
     f.database.db
       .prepare('UPDATE exam_questions SET default_answer=? WHERE id=?')
       .run('Unexpected private answer', questionId)
-    expect(() => validateDatabaseVersion(f.database.db, 9)).toThrow()
+    expect(() => validateDatabaseVersion(f.database.db, 10)).toThrow()
   })
   it('rejects unknown identity fields and keeps completion retries idempotent', () => {
     const f = fixture()

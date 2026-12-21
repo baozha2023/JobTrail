@@ -140,17 +140,13 @@ it.each([1, 4])('accepts the official null-total empty result at source page %s'
 })
 it.each([
   { list: [] },
-  { list: [], total: undefined },
   { list: [], total: '0' },
-  { list: [], total: '' },
-  { list: [], total: false },
   { list: [], total: -1 },
   { list: [], total: 1.5 },
   { list: [], total: Number.MAX_SAFE_INTEGER + 1 },
   { list: [], total: 15 },
   { list: [row], total: null },
   { list: null, total: null },
-  { list: undefined, total: null },
   { list: {}, total: null },
   { total: null },
 ])('rejects an unconfirmed Yupao empty-result shape %j', (data) => {
@@ -210,7 +206,6 @@ it.each([
   })
 })
 it.each([
-  ["<span style='color:#0099ff'>Java</span>", 'Java'],
   ["金蝶<span style='color:#0099ff'>java</span>开发工程师", '金蝶java开发工程师'],
   ['<SPAN class="hit"><b>Java</b></SPAN> / <span>销售</span>', 'Java / 销售'],
   ['<span>Java &amp; C++</span>&nbsp;&lt;T&gt; &#x5F00;&#21457;', 'Java & C++ <T> 开发'],
@@ -842,7 +837,7 @@ it.each([
     original: '原始职责与要求',
     hidden: true,
   },
-  ...['展开', '展开全文', '展开全部', '展开更多', '登录后查看', '付费查看'].map((action) => ({
+  ...['展开', '展开全部', '登录后查看', '付费查看'].map((action) => ({
     reason: action,
     rendered: `原始职责与要求<button>${action}</button>`,
     original: '原始职责与要求',

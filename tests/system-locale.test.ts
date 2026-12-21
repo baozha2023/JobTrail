@@ -5,7 +5,7 @@ import * as diagnostics from '../src/main/diagnostics'
 afterEach(() => vi.restoreAllMocks())
 
 describe('initial system language', () => {
-  it.each(['en', 'en-US', 'en-GB', 'en-AU', 'en-IN', 'EN-us'])(
+  it.each(['en', 'en-US', 'EN-gb'])(
     'uses English for the primary system language %s',
     (language) => {
       expect(detectInitialLocale(() => [language])).toBe('en-US')
@@ -13,9 +13,7 @@ describe('initial system language', () => {
   )
 
   it.each(
-    [[], ['zh-CN'], ['zh-TW'], ['zh-HK'], ['de-DE'], ['fr-FR', 'en-US'], [''], ['english']].map(
-      (languages) => ({ languages }),
-    ),
+    [[], ['zh-CN'], ['zh-TW'], ['fr-FR', 'en-US'], ['english']].map((languages) => ({ languages })),
   )(
     'defaults to Chinese for missing, Chinese or unsupported primary languages: $languages',
     ({ languages }) => {

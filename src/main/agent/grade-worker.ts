@@ -1,6 +1,6 @@
 import { registerDiagnosticSecrets, type DiagnosticContext } from '../../shared/diagnostics'
 import { HumanMessage, SystemMessage } from '@langchain/core/messages'
-import { createAgentModel } from './model'
+import { createAgentModel, reportedResponsesUsage, requireCompletedResponse } from './model'
 import { gradeResultSchema, type GradeJob } from '../../shared/exams'
 import type { AppConfig } from '../../shared/types'
 import {
@@ -49,11 +49,11 @@ port.on('message', (event) => {
           }),
         ),
       ])
-      usage = response.usage_metadata
-      const text = typeof response.content === 'string' ? response.content : ''
+      usage = reportedResponsesUsage(response)
+      requireCompletedResponse(response)
       const result = gradeResultSchema.parse(
         JSON.parse(
-          text
+          response.text
             .trim()
             .replace(/^```(?:json)?\s*/, '')
             .replace(/\s*```$/, ''),
@@ -61,7 +61,7 @@ port.on('message', (event) => {
       )
       recordEvent({ operation: 'exam.grade-worker', outcome: 'succeeded' })
       flushDiagnostics()
-      port.postMessage({ ok: true, result, usage: response.usage_metadata })
+      port.postMessage({ ok: true, result, usage })
     } catch (error) {
       const diagnostic = captureError(error, { operation: 'exam.grade-worker' })
       flushDiagnostics()

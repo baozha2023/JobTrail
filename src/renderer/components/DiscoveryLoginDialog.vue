@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { NAlert, NButton, NCard, NModal, NSpin, NTag } from 'naive-ui'
 import {
   platformNames,
+  type DiscoveryRecoveryTarget,
   type JobPlatform,
   type PlatformStatus,
   type QrLoginMethod,
@@ -12,13 +13,14 @@ import {
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
   show: boolean
-  accountManagement?: boolean
+  target: DiscoveryRecoveryTarget | null
   accounts?: PlatformStatus[]
   tourActive?: boolean
   platform: JobPlatform | null
   account?: PlatformStatus
   state: QrLoginState | null
   busy: boolean
+  checkingAccount?: boolean
   error: string
 }>()
 const emit = defineEmits<{
@@ -48,18 +50,14 @@ const label = (key: string) =>
     <n-card
       v-bind="$attrs"
       class="discovery-login-dialog discovery-accounts"
-      :class="{ 'discovery-source-login': !accountManagement }"
+      :class="{ 'discovery-source-login': target !== null }"
       :data-tour-owned-modal="tourActive ? '' : undefined"
-      :title="label(accountManagement ? 'accounts' : 'qrPanelTitle')"
+      :title="label(target ? 'qrPanelTitle' : 'accounts')"
       closable
       @close="emit('close')"
     >
       <div class="discovery-account-layout">
-        <div
-          v-if="accountManagement"
-          class="discovery-account-left"
-          data-tour="discovery-account-list"
-        >
+        <div v-if="!target" class="discovery-account-left" data-tour="discovery-account-list">
           <ul class="discovery-account-list">
             <li
               v-for="item in accounts"
@@ -92,6 +90,7 @@ const label = (key: string) =>
                 <n-button
                   size="small"
                   :type="platform === item.platform ? 'primary' : 'default'"
+                  :loading="checkingAccount && platform === item.platform"
                   @click="emit('select', item.platform)"
                   >{{
                     label(item.state === 'authenticated' ? 'accountDetails' : 'login')
@@ -126,31 +125,45 @@ const label = (key: string) =>
                 >{{ method.label[locale === 'en-US' ? 'en-US' : 'zh-CN'] }}</n-button
               >
             </div>
-            <p v-if="!accountManagement" class="discovery-subtitle">
-              {{ label('sourceLoginHint') }}
+            <p v-if="target" class="discovery-subtitle">
+              {{ target.runId ? label('sourceLoginHint') : t('agent.discoveryAccountLoginHint') }}
             </p>
             <n-alert v-if="error" type="error">{{ error }}</n-alert>
-            <n-spin v-if="busy" size="large" />
+            <n-spin v-if="busy || checkingAccount" size="large" />
             <img
               v-if="state?.image"
               :src="state.image"
               :alt="label('qrAlt')"
               class="discovery-qr-image"
             />
-            <template
-              v-if="
+            <p v-if="checkingAccount">{{ label('accountChecking') }}</p>
+            <n-alert
+              v-else-if="
                 !busy &&
-                (state?.state === 'authenticated' || (!state && account?.state === 'authenticated'))
+                !error &&
+                !state &&
+                account?.limitations.includes('authentication_check_inconclusive')
+              "
+              type="warning"
+              >{{ label('authentication_check_inconclusive') }}</n-alert
+            >
+            <template
+              v-else-if="
+                !busy &&
+                (state?.state === 'authenticated' ||
+                  (!error && !state && account?.state === 'authenticated'))
               "
             >
               <span class="discovery-login-success" aria-hidden="true">✓</span>
               <strong>{{ label('authenticated') }}</strong>
-              <p v-if="account?.checkedAt" class="discovery-subtitle">
-                {{ label('lastConfirmed') }} {{ new Date(account.checkedAt).toLocaleString() }}
-              </p>
             </template>
+            <strong v-else-if="!busy && !error && !state && account">{{
+              label(account.state)
+            }}</strong>
             <template v-else>
-              <p>{{ busy ? label('qrLoading') : state ? label('qr_' + state.state) : '' }}</p>
+              <p v-if="busy || state">
+                {{ busy ? label('qrLoading') : label('qr_' + state?.state) }}
+              </p>
               <p
                 v-if="state?.state === 'waiting' || state?.state === 'scanned'"
                 class="discovery-subtitle"
@@ -196,6 +209,18 @@ const label = (key: string) =>
                 >{{ label('qrRefresh') }}</n-button
               >
             </template>
+            <p
+              v-if="
+                !busy &&
+                !checkingAccount &&
+                account?.state === 'authenticated' &&
+                account.checkedAt &&
+                (!state || state.state === 'authenticated')
+              "
+              class="discovery-subtitle"
+            >
+              {{ label('lastConfirmed') }} {{ new Date(account.checkedAt).toLocaleString() }}
+            </p>
           </template>
           <template v-else>
             <strong>{{ label('qrPanelTitle') }}</strong>

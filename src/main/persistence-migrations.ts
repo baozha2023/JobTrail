@@ -19,6 +19,7 @@ import { MIGRATE_V5_V6 } from './persistence/schema-v6'
 import { MIGRATE_V6_V7 } from './persistence/schema-v7'
 import { MIGRATE_V7_V8 } from './persistence/schema-v8'
 import { MIGRATE_V8_V9 } from './persistence/schema-v9'
+import { migrateV9ToV10 } from './persistence/schema-v10'
 import { MIGRATE_V2_V3 } from './persistence/schema-v3'
 import { TARGET_CONFIG_VERSION, TARGET_DATABASE_VERSION } from './persistence/versions'
 import { updateFreezePath, waitForMcpSessions } from './update-freeze'
@@ -101,6 +102,15 @@ export const DATABASE_MIGRATIONS: MigrationStep<Db>[] = [
     apply: (db) => {
       validateDatabaseVersion(db, 8)
       db.exec(MIGRATE_V8_V9)
+      return db
+    },
+  },
+  {
+    from: 9,
+    to: 10,
+    apply: (db) => {
+      validateDatabaseVersion(db, 9)
+      migrateV9ToV10(db)
       return db
     },
   },

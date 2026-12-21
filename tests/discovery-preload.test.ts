@@ -14,6 +14,16 @@ vi.mock('electron', () => ({
 }))
 import '../src/preload/index'
 
+it('sends only the selected platform to the desktop account check', async () => {
+  const api = mocks.apis.get('zhijiApi') as ZhijiApi
+  mocks.invoke.mockResolvedValue({ ok: true, data: undefined })
+  await api.discovery.checkAccount('liepin')
+  expect(mocks.invoke).toHaveBeenLastCalledWith(
+    'discovery:checkAccount',
+    expect.objectContaining({ args: ['liepin'] }),
+  )
+})
+
 it('forwards only webpage loading data and removes the exact event listener on cleanup', async () => {
   const api = mocks.apis.get('zhijiApi') as ZhijiApi
   const listener = vi.fn()

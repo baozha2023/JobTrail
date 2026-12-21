@@ -1,6 +1,7 @@
 /src/** text=auto eol=lf
 /tests/** text=auto eol=lf
 /scripts/** text=auto eol=lf
+/patches/** text eol=lf
 /docs/** text=auto eol=lf
 /*.ts text=auto eol=lf
 /*.json text=auto eol=lf

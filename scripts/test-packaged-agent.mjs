@@ -1,3 +1,9 @@
+import {
+  functionCall,
+  responseEvents,
+  responseStream,
+  inputText,
+} from './responses-test-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -27,16 +33,6 @@ const initialStreamGate = new Promise((resolve) => {
   releaseInitialStreams = resolve
 })
 
-function chunk(id, delta, finishReason = null) {
-  return `data: ${JSON.stringify({
-    id,
-    object: 'chat.completion.chunk',
-    created: 1,
-    model: 'mock',
-    choices: [{ index: 0, delta, finish_reason: finishReason }],
-  })}\n\n`
-}
-
 try {
   assert.ok(fs.existsSync(path.join(source, 'zhiji.exe')), 'Run pnpm package:win first')
   fs.writeFileSync(fixturePdf, createTextPdf(10_000))
@@ -57,17 +53,69 @@ try {
     let body = ''
     for await (const bytes of request) body += bytes.toString()
     const data = JSON.parse(body)
-    const messages = data.messages ?? []
-    const userText = messages
-      .filter((message) => message.role === 'user')
-      .map((message) =>
-        typeof message.content === 'string' ? message.content : JSON.stringify(message.content),
+    if (request.url === '/v1/responses/input_tokens') {
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(
+        JSON.stringify({
+          object: 'response.input_tokens',
+          input_tokens: Math.ceil(body.length / 4),
+        }),
       )
+      return
+    }
+    assert.equal(request.url, '/v1/responses')
+    assert.equal(data.store, false)
+    const messages = data.input
+    const userText = messages
+      .filter((item) => item.role === 'user')
+      .map(inputText)
       .join(' ')
+    const results = messages.filter((item) => item.type === 'function_call_output')
+    if (inputText(messages[0]).includes('请准确压缩求职对话')) {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      response.end(responseEvents('resp_compact_package', { text: '问答已完成。' }))
+      return
+    }
+    if (userText.includes('responses-followup')) {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      response.end(responseEvents('resp_restart_followup', { text: 'Follow-up confirmed.' }))
+      return
+    }
+    if (userText.includes('responses-restart')) {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      if (!results.length) {
+        response.end(
+          responseEvents('resp_restart_pending', {
+            items: [
+              {
+                type: 'reasoning',
+                id: 'rs_restart',
+                summary: [],
+                encrypted_content: 'opaque-package-restart',
+              },
+              functionCall('call_restart', 'ask_user', {
+                questions: [{ question: 'Which city?' }],
+              }),
+            ],
+          }),
+        )
+      } else {
+        assert.equal(results.at(-1).call_id, 'call_restart')
+        assert.ok(results.at(-1).output.includes('Shanghai'))
+        assert.ok(
+          messages.some(
+            (item) =>
+              item.type === 'reasoning' && item.encrypted_content === 'opaque-package-restart',
+          ),
+        )
+        response.end(responseEvents('resp_restart_completed', { text: 'Restart confirmed.' }))
+      }
+      return
+    }
     const label =
       ['A', 'B', 'C', 'D', 'E', 'F', 'G'].find((name) => userText.includes(`stress-${name}`)) ??
       'unknown'
-    const hasToolResult = messages.some((message) => message.role === 'tool')
+    const hasToolResult = results.length > 0
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     if (!hasToolResult) {
       if (label === 'A') {
@@ -75,60 +123,45 @@ try {
         parseTriggeredAt = performance.now()
       }
       const toolName = label === 'A' ? 'read_resume' : 'list_statuses'
-      response.write(
-        chunk('read-resume', {
-          role: 'assistant',
-          tool_calls: [
-            {
-              index: 0,
-              id: `tool-stress-${label}`,
-              type: 'function',
-              function: {
-                name: toolName,
-                arguments: label === 'A' ? JSON.stringify({ resumeId }) : '{}',
-              },
-            },
+      response.end(
+        responseEvents(`resp_read_${label}`, {
+          items: [
+            functionCall(`tool-stress-${label}`, toolName, label === 'A' ? { resumeId } : {}),
           ],
         }),
       )
-      response.write(chunk('read-resume', {}, 'tool_calls'))
-      response.end('data: [DONE]\n\n')
       return
     }
     if (label === 'A' && hasToolResult) {
       parsedDocument = true
       parseCompletedAt = performance.now()
-      const documentText = messages
-        .filter((message) => message.role === 'tool')
-        .map((message) => message.content)
-        .join(' ')
+      const documentText = results.map((item) => item.output).join(' ')
       documentTextVerified =
         documentText.includes('Resume page 1') && documentText.includes('Resume page 10000')
     }
     if (label !== 'A' && hasToolResult) {
-      const toolResults = messages
-        .filter((message) => message.role === 'tool')
-        .map((message) => {
-          try {
-            return JSON.parse(message.content)
-          } catch {
-            return null
-          }
-        })
+      const toolResults = results.map((item) => {
+        try {
+          return JSON.parse(item.output)
+        } catch {
+          return null
+        }
+      })
       if (toolResults.some((result) => Array.isArray(result?.items))) mcpSucceeded.add(label)
     }
     started.add(label)
     const count = ['A', 'B', 'C'].includes(label) ? 80 : 28
+    const stream = responseStream(`resp_slow_${label}`)
+    response.write(stream.start())
     for (let index = 0; index < count; index++) {
       if (response.destroyed) return
-      response.write(chunk(`slow-${label}`, { role: 'assistant', content: `${label}${index} ` }))
+      response.write(stream.text(`${label}${index} `))
       // Keep the initial workers active until queue and reload assertions finish.
       if (index === 0 && ['A', 'B', 'C'].includes(label)) await initialStreamGate
       await new Promise((resolve) => setTimeout(resolve, 130))
     }
     if (response.destroyed) return
-    response.write(chunk(`slow-${label}`, {}, 'stop'))
-    response.end('data: [DONE]\n\n')
+    response.end(stream.finish())
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
@@ -351,6 +384,21 @@ try {
   assert.ok(
     backupChats.every((id) => afterBackup.find((job) => job.id === id)?.activity === 'idle'),
   )
+  const pendingChat = await page.evaluate(async () => {
+    const api = window.zhijiApi.agent
+    const id = (await api.create()).id
+    await api.send(id, [{ kind: 'text', text: 'responses-restart' }], [], crypto.randomUUID())
+    return id
+  })
+  await waitFor(
+    () =>
+      page.evaluate(
+        async (id) => (await window.zhijiApi.agent.history(id)).pending?.kind === 'question',
+        pendingChat,
+      ),
+    'Responses tool pending before application exit',
+    WORKER_START_TIMEOUT,
+  )
   await page.evaluate(async () => {
     const id = (await window.zhijiApi.agent.create()).id
     await window.zhijiApi.agent.send(
@@ -384,8 +432,72 @@ try {
     [],
     'Packaged agent must not fetch external tokenizer data',
   )
+  application = await electron.launch({
+    executablePath: path.join(runtime, 'zhiji.exe'),
+    args: [`--user-data-dir=${path.join(staging, 'chromium')}`],
+    env,
+  })
+  page = await application.firstWindow()
+  assert.equal(
+    await page.evaluate(
+      async (id) => (await window.zhijiApi.agent.history(id)).pending?.kind,
+      pendingChat,
+    ),
+    'question',
+  )
+  await page.evaluate(
+    (id) => window.zhijiApi.agent.resume(id, ['Shanghai'], crypto.randomUUID()),
+    pendingChat,
+  )
+  await waitFor(
+    () =>
+      page.evaluate(
+        async (id) =>
+          (await window.zhijiApi.agent.history(id)).messages.some(
+            (item) => item.role === 'assistant' && item.text === 'Restart confirmed.',
+          ),
+        pendingChat,
+      ),
+    'resumed Responses tool after application restart',
+    WORKER_START_TIMEOUT,
+  )
+  await page.evaluate(
+    (id) =>
+      window.zhijiApi.agent.send(
+        id,
+        [{ kind: 'text', text: 'responses-followup' }],
+        [],
+        crypto.randomUUID(),
+      ),
+    pendingChat,
+  )
+  await waitFor(
+    () =>
+      page.evaluate(
+        async (id) =>
+          (await window.zhijiApi.agent.history(id)).messages.some(
+            (item) => item.role === 'assistant' && item.text === 'Follow-up confirmed.',
+          ),
+        pendingChat,
+      ),
+    'second completed Responses turn',
+    WORKER_START_TIMEOUT,
+  )
+  await page.evaluate((id) => window.zhijiApi.agent.compact(id, crypto.randomUUID()), pendingChat)
+  await waitFor(
+    () =>
+      page.evaluate(
+        async (id) =>
+          (await window.zhijiApi.agent.history(id)).messages.some(
+            (item) => item.role === 'compact' && item.status === 'completed',
+          ),
+        pendingChat,
+      ),
+    'completed Responses compaction',
+    WORKER_START_TIMEOUT,
+  )
   console.log(
-    `Packaged agent passed: local tokenizer, 3 guarded workers, FIFO queue, concurrent MCP, PDF parse, reload, backup pause, exit, page p95 ${p95.toFixed(1)} ms`,
+    `Packaged agent passed: Responses tools, restart and compaction, local tokenizer, FIFO queue, concurrent MCP, PDF parse, reload, backup pause, exit, page p95 ${p95.toFixed(1)} ms`,
   )
 } catch (error) {
   if (fs.existsSync(networkReport)) console.error(fs.readFileSync(networkReport, 'utf8'))

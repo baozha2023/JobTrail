@@ -18,6 +18,7 @@ import {
 } from 'naive-ui'
 import {
   platforms,
+  DISCOVERY_HISTORY_PAGE_SIZE,
   platformNames,
   searchQuerySchema,
   needsHumanAction,
@@ -187,6 +188,7 @@ const {
   loginPlatform,
   qrState,
   qrBusy,
+  accountChecking,
   qrError,
   sourceLogin,
   verificationState,
@@ -652,7 +654,7 @@ async function loadHistory() {
   try {
     let result = await api.history(historyPage.value)
     if (seq !== historySequence || disposed) return
-    const lastPage = Math.max(1, Math.ceil(result.total / 20))
+    const lastPage = Math.max(1, Math.ceil(result.total / DISCOVERY_HISTORY_PAGE_SIZE))
     if (historyPage.value > lastPage) {
       historyPage.value = lastPage
       return
@@ -1224,13 +1226,14 @@ defineExpose({
     </div>
     <DiscoveryLoginDialog
       :show="accounts"
-      :account-management="!sourceLogin"
+      :target="sourceLogin"
       :accounts="accountStates"
       :tour-active="tourAccounts"
       :platform="loginPlatform"
       :account="selectedAccount"
       :state="qrState"
       :busy="qrBusy"
+      :checking-account="accountChecking"
       :error="qrError"
       @after-enter="tourAccountsEntered = true"
       @close="closeAccounts"
@@ -1339,7 +1342,7 @@ defineExpose({
             <n-pagination
               v-model:page="historyPage"
               :item-count="historyTotal"
-              :page-size="20"
+              :page-size="DISCOVERY_HISTORY_PAGE_SIZE"
               :page-slot="5"
               :disabled="historyDeleting"
             /></div

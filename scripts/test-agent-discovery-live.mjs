@@ -1,3 +1,4 @@
+import { inputText, responseStream } from './responses-test-fixture.mjs'
 // Explicit manual QA only: real configured model, isolated application data and
 // local official-origin fixtures. Never included in routine build/release tests.
 import assert from 'node:assert/strict'
@@ -61,113 +62,140 @@ const directAdmissions = []
 let application
 let page
 let calls = 0
+async function upstreamRequest(route, data) {
+  const upstream = await fetch(new URL(route, endpoint), {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(ai.apiKey ? { authorization: `Bearer ${ai.apiKey}` } : {}),
+    },
+    body: JSON.stringify(data),
+    signal: AbortSignal.timeout(90_000),
+  })
+  if (!upstream.ok) {
+    await upstream.body?.cancel()
+    throw new Error(`Configured model HTTP ${upstream.status}`)
+  }
+  return upstream.json()
+}
+
 const server = http.createServer(async (request, response) => {
   try {
     let body = ''
     for await (const chunk of request) body += chunk
     const data = JSON.parse(body)
+    if (request.url === '/v1/responses/input_tokens') {
+      const counted = await upstreamRequest('responses/input_tokens', data)
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(counted))
+      return
+    }
+    assert.equal(request.url, '/v1/responses')
+    assert.equal(data.store, false)
     assert.ok(++calls <= (queueMode ? 40 : 30), 'Live model QA call limit reached')
-    const messages = data.messages
-    const lastUser = messages.findLastIndex((message) => message.role === 'user')
-    const inputText =
-      typeof messages[lastUser]?.content === 'string'
-        ? messages[lastUser].content
-        : JSON.stringify(messages[lastUser]?.content)
-    const queueStep = inputText.startsWith('QUEUE:')
-    const tools = messages.slice(lastUser + 1).filter((message) => message.role === 'tool')
+    const messages = data.input
+    const lastUser = messages.findLastIndex((item) => item.role === 'user')
+    const userText = inputText(messages[lastUser])
+    const queueStep = userText.startsWith('QUEUE:')
+    const toolCalls = new Map(
+      messages
+        .filter((item) => item.type === 'function_call')
+        .map((item) => [item.call_id, item.name]),
+    )
+    const tools = messages
+      .slice(lastUser + 1)
+      .filter((item) => item.type === 'function_call_output')
+      .map((item) => ({ name: toolCalls.get(item.call_id), content: item.output }))
     let next = 'get_job_search'
     if (tools.length) {
       const last = tools.at(-1),
         result = JSON.parse(last.content)
-      if (last.name === 'get_job_search')
+      if (last.name === 'get_job_search') {
+        assert.deepEqual(Object.keys(result.item).sort(), ['id', 'query', 'sources', 'state'])
+        assert.ok(
+          result.item.sources.every((source) => 'action' in source && !('cursor' in source)),
+        )
         next = result.item.sources.some((source) =>
           ['challenge', 'login_required', 'session_expired'].includes(source.state),
         )
           ? null
-          : 'list_discovered_jobs'
-      else if (last.name === 'list_discovered_jobs') next = 'get_discovered_job'
+          : result.preview
+            ? 'get_discovered_job'
+            : 'list_discovered_jobs'
+      } else if (last.name === 'list_discovered_jobs') next = 'get_discovered_job'
       else next = null
     }
     if (queueStep) next = null
     // The model generates real tool call IDs and arguments. Limit the test's
     // bounded tool sequence so a QA run cannot touch unrelated user operations.
     const allowed = new Set(['get_job_search', 'list_discovered_jobs', 'get_discovered_job'])
-    data.tools = data.tools.filter((tool) => allowed.has(tool.function.name))
-    const detailSchema = data.tools.find((tool) => tool.function.name === 'get_discovered_job')
-      .function.parameters
-    detailSchema.properties.mode = { type: 'string', enum: ['ensure'] }
-    detailSchema.required = [...new Set([...(detailSchema.required ?? []), 'mode', 'runId'])]
+    data.tools = (data.tools ?? []).filter((tool) => allowed.has(tool.name))
+    const detailSchema = data.tools.find((tool) => tool.name === 'get_discovered_job')?.parameters
+    if (detailSchema) {
+      detailSchema.properties.mode = { type: 'string', enum: ['ensure'] }
+      detailSchema.required = [...new Set([...(detailSchema.required ?? []), 'mode', 'runId'])]
+    }
     let detailStep = ''
     if (next === 'get_discovered_job') {
-      const listed = JSON.parse(
-        tools.findLast((tool) => tool.name === 'list_discovered_jobs').content,
-      )
       const searched = JSON.parse(tools.findLast((tool) => tool.name === 'get_job_search').content)
-      detailStep = ` 本步读取列表第一项 jobId=${listed.items[0].id}，runId=${searched.item.id}，mode=ensure。`
+      const listed =
+        searched.preview ??
+        JSON.parse(tools.findLast((tool) => tool.name === 'list_discovered_jobs').content)
+      assert.equal(typeof listed.hasMore, 'boolean')
+      assert.ok(listed.items.every((job) => !('jd' in job) && !('externalId' in job)))
+      detailStep = ` 已取得列表，直接读取第一项 jobId=${listed.items[0].id}，runId=${searched.item.id}，mode=ensure。`
     }
     if (next) {
-      assert.equal(messages[0].role, 'system')
-      data.messages = [
+      assert.ok(['system', 'developer'].includes(messages[0].role))
+      data.input = [
         {
           ...messages[0],
-          content: `${messages[0].content}\n隔离验收当前步骤已提供且仅需调用 ${next} 工具，它就在本次请求的 tools 定义中。必须先调用该工具，不能依据之前轮次的工具列表声称工具不可用。使用原任务标识和工具 schema 允许的参数；取得结果后才能回答。不要用前一场景的岗位或缓存详情替代本步调用。${detailStep}`,
+          content: `${inputText(messages[0])}\n隔离验收当前步骤已提供且仅需调用 ${next} 工具，它就在本次请求的 tools 定义中。必须先调用该工具，不能依据之前轮次的工具列表声称工具不可用。使用原任务标识和工具 schema 允许的参数；取得结果后才能回答。不要用前一场景的岗位或缓存详情替代本步调用。${detailStep}`,
         },
         ...messages.slice(1),
       ]
     }
     if (next)
       assert.ok(
-        data.tools.some((tool) => tool.function.name === next),
+        data.tools.some((tool) => tool.name === next),
         'The next real-model tool must be available',
       )
-    // The configured thinking model supports automatic tool selection only.
-    data.tool_choice = next ? 'auto' : 'none'
-    const streaming = data.stream
-    data.stream = false
-    delete data.stream_options
-    data.max_tokens = Math.min(data.max_tokens ?? 4096, 4096)
-    const upstream = await fetch(new URL('chat/completions', endpoint), {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(ai.apiKey ? { authorization: `Bearer ${ai.apiKey}` } : {}),
-      },
-      body: JSON.stringify(data),
-      signal: AbortSignal.timeout(90000),
-    })
-    if (!upstream.ok) {
-      let detail = await upstream.text()
-      if (ai.apiKey) detail = detail.replaceAll(ai.apiKey, '[redacted]')
-      detail = detail.replaceAll(ai.baseUrl, '[endpoint]')
-      throw new Error(`Configured model HTTP ${upstream.status}: ${detail.slice(0, 600)}`)
+    if (next) {
+      data.tool_choice = 'auto'
+    } else {
+      delete data.tools
+      delete data.tool_choice
     }
-    const completion = await upstream.json()
-    const message = completion.choices?.[0]?.message
-    assert.ok(message, 'Configured model returned no assistant message')
+    data.stream = false
+    data.max_output_tokens = Math.min(data.max_output_tokens ?? 4096, 4096)
+    const completion = await upstreamRequest('responses', data)
+    assert.equal(completion.status, 'completed')
+    const callsReturned = completion.output.filter((item) => item.type === 'function_call')
+    const text = completion.output
+      .filter((item) => item.type === 'message')
+      .map(inputText)
+      .join('')
     requests.push({
       index: calls,
-      input: inputText,
+      input: userText,
       expectedTool: next,
-      tools: (message.tool_calls ?? []).map((call) => ({
-        name: call.function.name,
-        args: JSON.parse(call.function.arguments),
-      })),
-      text: message.content ?? '',
+      tools: callsReturned.map((call) => ({ name: call.name, args: JSON.parse(call.arguments) })),
+      text,
       usage: completion.usage ?? null,
     })
     console.log(
-      `Live model call ${calls}: ${message.tool_calls?.map((call) => call.function.name).join(', ') || 'assistant reply'}`,
+      `Live model call ${calls}: ${callsReturned.map((call) => call.name).join(', ') || 'assistant reply'}`,
     )
     if (
       queueStep &&
-      ['QUEUE:HOLD', 'QUEUE:STOP', 'QUEUE:FAIL'].some((tag) => inputText.startsWith(tag))
+      ['QUEUE:HOLD', 'QUEUE:STOP', 'QUEUE:FAIL'].some((tag) => userText.startsWith(tag))
     ) {
       await new Promise((resolve) => {
-        gates.set(inputText.split(' ')[0], resolve)
+        gates.set(userText.split(' ')[0], resolve)
         response.once('close', resolve)
       })
       if (response.destroyed) return
-      if (inputText.startsWith('QUEUE:FAIL')) {
+      if (userText.startsWith('QUEUE:FAIL')) {
         requests.at(-1).injectedFailure = true
         response.writeHead(400, { 'content-type': 'application/json' })
         response.end(
@@ -178,28 +206,11 @@ const server = http.createServer(async (request, response) => {
         return
       }
     }
-    if (!streaming) {
-      response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify(completion))
-    } else {
-      response.writeHead(200, { 'content-type': 'text/event-stream' })
-      const chunk = (delta, finish, usage) =>
-        `data: ${JSON.stringify({ id: completion.id, object: 'chat.completion.chunk', created: completion.created, model: completion.model, choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`
-      response.write(
-        chunk(
-          {
-            role: 'assistant',
-            content: message.content ?? '',
-            ...(message.tool_calls
-              ? { tool_calls: message.tool_calls.map((call, index) => ({ ...call, index })) }
-              : {}),
-          },
-          null,
-        ),
-      )
-      response.write(chunk({}, completion.choices[0].finish_reason ?? 'stop', completion.usage))
-      response.end('data: [DONE]\n\n')
-    }
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    const stream = responseStream(completion.id, completion.model)
+    response.write(stream.start())
+    for (const item of completion.output) response.write(stream.item(item))
+    response.end(stream.finish(completion.usage))
   } catch (error) {
     requests.push({
       index: calls,
@@ -979,11 +990,13 @@ try {
     })
     await page.screenshot({ path: path.join(output, 'continued-chat.png'), animations: 'disabled' })
   }
-  assert.ok(
-    requests
-      .filter((item) => item.tools?.length)
-      .every((item) => item.tools[0].name === item.expectedTool),
-  )
+  for (const { index, tools, expectedTool } of requests) {
+    assert.deepEqual(
+      tools?.map((tool) => tool.name),
+      expectedTool ? [expectedTool] : [],
+      `Unexpected tools at step ${index}`,
+    )
+  }
   assert.ok(!requests.some((item) => item.error))
   console.log(
     `Live model ${ai.modelId}: ${scenarios.length} native recovery paths passed; ${calls} real API calls.`,

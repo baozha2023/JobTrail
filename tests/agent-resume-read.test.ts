@@ -1,8 +1,13 @@
+import {
+  functionCall,
+  responseEvents,
+  type FixtureRequest,
+} from '../scripts/responses-test-fixture.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentService } from '../src/main/agent/service'
 import { ConfigService, type AppPaths } from '../src/main/config'
 import { createServiceContainer } from '../src/main/service-container'
@@ -27,33 +32,22 @@ describe('agent resume reader', () => {
   })
 
   it('reads a referenced resume through a dedicated tool without exposing its path', async () => {
-    const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = []
+    const requests: FixtureRequest[] = []
     const server = http.createServer(async (request, response) => {
       let raw = ''
       for await (const chunk of request) raw += chunk.toString()
       requests.push(JSON.parse(raw) as (typeof requests)[number])
       const first = requests.length === 1
-      const delta = first
-        ? {
-            role: 'assistant',
-            tool_calls: [
-              {
-                index: 0,
-                id: 'read-resume-1',
-                type: 'function',
-                function: { name: 'read_resume', arguments: '{"resumeId":7}' },
-              },
-            ],
-          }
-        : { role: 'assistant', content: '已读取简历。' }
+      expect(request.url).toBe('/v1/responses')
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      response.write(
-        `data: ${JSON.stringify({ id: `resume-${requests.length}`, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`,
+      response.end(
+        responseEvents(
+          `resume-${requests.length}`,
+          first
+            ? { items: [functionCall('resume-call', 'read_resume', { resumeId: 7 })] }
+            : { text: '已读取简历。' },
+        ),
       )
-      response.write(
-        `data: ${JSON.stringify({ id: `resume-${requests.length}`, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta: {}, finish_reason: first ? 'tool_calls' : 'stop' }] })}\n\n`,
-      )
-      response.end('data: [DONE]\n\n')
     })
     servers.push(server)
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -128,17 +122,17 @@ describe('agent resume reader', () => {
         [],
       )
       expect(requests).toHaveLength(2)
-      const toolMessage = requests[1].messages.find((message) => message.role === 'tool')
+      const toolMessage = requests[1].input.find((item) => item.type === 'function_call_output')
       expect(toolMessage).toBeTruthy()
-      expect(JSON.parse(String(toolMessage!.content))).toEqual({
+      expect(JSON.parse(String(toolMessage?.output))).toEqual({
         resumeId: 7,
         name: '技术简历',
         note: '用于研发岗位',
         text: 'TypeScript Electron resume',
       })
-      expect(String(toolMessage!.content)).not.toContain('private-managed-name.pdf')
-      expect(String(toolMessage!.content)).not.toContain('private-hash')
-      const visualMessage = requests[1].messages.find(
+      expect(String(toolMessage?.output)).not.toContain('private-managed-name.pdf')
+      expect(String(toolMessage?.output)).not.toContain('private-hash')
+      const visualMessage = requests[1].input.find(
         (message) =>
           message.role === 'user' &&
           Array.isArray(message.content) &&
@@ -146,7 +140,7 @@ describe('agent resume reader', () => {
             (part) =>
               typeof part === 'object' &&
               part !== null &&
-              (part as { type?: string }).type === 'image_url',
+              (part as { type?: string }).type === 'input_image',
           ),
       )
       expect(visualMessage).toBeTruthy()
@@ -157,6 +151,11 @@ describe('agent resume reader', () => {
       expect(archivedTool?.role === 'tool' && archivedTool.result).toContain(
         'TypeScript Electron resume',
       )
+      const read = vi.spyOn(services.resumes, 'getPath')
+      config.update({ mcp: { enabled: false } })
+      await agent.send(chat.id, [{ kind: 'text', text: '你好' }], [])
+      expect(read).not.toHaveBeenCalled()
+      expect(JSON.stringify(requests[2].input)).not.toContain('data:image/')
     } finally {
       await agent.close()
       container.database.close()

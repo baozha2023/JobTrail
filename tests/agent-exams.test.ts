@@ -1,3 +1,4 @@
+import { functionCall, responseEvents } from '../scripts/responses-test-fixture.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -31,40 +32,23 @@ it('keeps default answers in execution but removes them from live events and reo
     for await (const chunk of request) body += chunk.toString()
     requests.push(body)
     const first = requests.length === 1
-    const delta = first
-      ? {
-          role: 'assistant',
-          tool_calls: [
-            {
-              index: 0,
-              id: 'append-private-question',
-              type: 'function',
-              function: {
-                name: 'append_exam_question',
-                arguments: JSON.stringify({
+    expect(request.url).toBe('/v1/responses')
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    response.end(
+      responseEvents(
+        `private-${requests.length}`,
+        first
+          ? {
+              items: [
+                functionCall('append-private-question', 'append_exam_question', {
                   paperId,
                   question: { type: 'short_answer', prompt: 'Explain a promise', defaultAnswer },
                 }),
-              },
-            },
-          ],
-        }
-      : { role: 'assistant', content: '题目已保存。' }
-    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    for (const [part, finishReason] of [
-      [delta, null],
-      [{}, first ? 'tool_calls' : 'stop'],
-    ])
-      response.write(
-        `data: ${JSON.stringify({
-          id: `private-${requests.length}`,
-          object: 'chat.completion.chunk',
-          created: 1,
-          model: 'mock',
-          choices: [{ index: 0, delta: part, finish_reason: finishReason }],
-        })}\n\n`,
-      )
-    response.end('data: [DONE]\n\n')
+              ],
+            }
+          : { text: '题目已保存。' },
+      ),
+    )
   })
   let agent: AgentService | undefined
   const mcpCall = vi

@@ -188,7 +188,7 @@ it.each([1, 2, 3, 4, 5, 6, 7, 8])(
     recoverRestore(f.paths)
     const restored = createServiceContainer(f.paths, false)
     containers.push(restored)
-    expect(restored.database.db.pragma('user_version', { simple: true })).toBe(9)
+    expect(restored.database.db.pragma('user_version', { simple: true })).toBe(10)
     for (const [table, rows] of Object.entries(discovery))
       expect(restored.database.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()).toEqual(
         rows,
@@ -215,7 +215,7 @@ it.each([1, 2, 3, 4, 5, 6, 7, 8])(
       secondArchive,
       importWork(f.paths.root),
     )
-    expect(manifest.databaseVersion).toBe(9)
+    expect(manifest.databaseVersion).toBe(10)
     const second = await importBackup(secondArchive, importWork(f.paths.root))
     restored.database.close()
     stageRestore(f.paths, second.directory)

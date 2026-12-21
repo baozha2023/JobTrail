@@ -8,16 +8,22 @@ minimumReleaseAgeExclude:
   # Only pinned security fixes are exempt from the dependency age gate.
   - http-cache-semantics@4.3.0
   - source-map-js@1.2.2
-  - electron@43.8.10
   - tar@8.0.5
 
 overrides:
-  # GHSA-3g3m-2fjr-6pw4 and GHSA-qxr8-q827-836c.
+  # GHSA-c6wh-w8c3-cv3g. The patched asar uses glob's promise API, temp uses fs.rm.
+  '@electron/asar@3.4.1>glob': 14.0.6
+  'temp@0.9.4>rimraf': '-'
   'glob@>=9 <14.0.6': 14.0.6
-  # GHSA-g3hv-75wg-m249, GHSA-cf2h-pxjq-68xw and GHSA-c859-jr93-m5j4.
-  'minimatch@>=7 <11.0.8': 11.0.8
-  # GHSA-ghv9-86vm-4v8m: fix Windows batch command argument handling.
-  'cross-spawn@>=7 <7.1.0': 7.1.0
+  'minimatch@>=7 <11.0.10': 11.0.10
+  'cross-spawn@>=7 <7.1.1': 7.1.1
+  # Keep semver callers on their existing major versions (GHSA-rfgr-cjwv-66j6).
+  'semver@>=5 <5.7.3': 5.7.3
+  'semver@>=6 <6.3.2': 6.3.2
+  'semver@>=7 <7.8.6': 7.8.6
+  # Both Cheerio selector packages share the patched parser.
+  'cheerio-select@2.1.0>css-what': 8.1.0
+  'css-select@5.2.2>css-what': 8.1.0
   # Archive parsing fixes through GHSA-p4w4-63wp-74wq. Only the Windows build chain uses this override.
   'app-builder-lib>tar@^7': 8.0.5
   'node-gyp>tar@^7': 8.0.5
@@ -36,4 +42,6 @@ overrides:
   '@electron/get@3.1.0>global-agent': 4.1.3
 
 patchedDependencies:
+  '@electron/asar@3.4.1': patches/electron-asar@3.4.1.patch
+  temp@0.9.4: patches/temp@0.9.4.patch
   node-gyp@12.4.0: patches/node-gyp@12.4.0.patch

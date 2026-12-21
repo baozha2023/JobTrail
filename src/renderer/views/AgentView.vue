@@ -2,7 +2,7 @@
 import ExamPaperCard from '../components/ExamPaperCard.vue'
 import ExamPaperModal from '../components/ExamPaperModal.vue'
 import { useExamsStore } from '../stores/exams'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { NButton, NCard, NDropdown, NInput, NModal, NSpace } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -24,12 +24,23 @@ import AgentMarkdown from '../components/AgentMarkdown.vue'
 import AgentMessageBody from '../components/AgentMessageBody.vue'
 import AgentToolGroup from '../components/AgentToolGroup.vue'
 import AgentDiscoveryRecovery from '../components/AgentDiscoveryRecovery.vue'
+import DiscoveryLoginDialog from '../components/DiscoveryLoginDialog.vue'
 import AgentInputQueue from '../components/AgentInputQueue.vue'
+import {
+  useAgentDiscoveryRecovery,
+  type AgentDiscoveryRecoveryCard,
+} from '../composables/useAgentDiscoveryRecovery'
 
 type ToolMessage = Extract<AgentMessage, { role: 'tool' }>
 type TimelineEntry =
   | Exclude<AgentMessage, { role: 'tool' }>
-  | { id: string; role: 'tool-group'; tools: ToolMessage[]; autoCollapse: boolean }
+  | {
+      id: string
+      role: 'tool-group'
+      tools: ToolMessage[]
+      recoveryCards: AgentDiscoveryRecoveryCard[]
+      autoCollapse: boolean
+    }
 
 const props = defineProps<{
   mcpEnabled: boolean
@@ -52,6 +63,26 @@ const messages = computed({
     activeState.value.messages = value
   },
 })
+const {
+  cardsByMessage: discoveryCards,
+  error: discoveryError,
+  recovery: discoveryRecovery,
+  accounts: discoveryLoginOpen,
+  loginPlatform,
+  qrState,
+  qrBusy,
+  qrError,
+  verificationState,
+  verificationBusy,
+  selectedAccount,
+  open: openDiscoveryRecovery,
+  close: closeDiscoveryRecovery,
+} = useAgentDiscoveryRecovery(
+  reactive({ messages, conversationId: currentId, enabled: toRef(props, 'mcpEnabled') }),
+  (target) => {
+    if (currentId.value) void agentStore.queueDiscoveryContinuation(currentId.value, target)
+  },
+)
 const usage = computed({
   get: () => activeState.value.usage,
   set: (value: AgentUsage | null) => {
@@ -141,13 +172,17 @@ const timeline = computed<TimelineEntry[]>(() => {
       entries.push(message)
       continue
     }
+    const recoveryCards = discoveryCards.value.get(message.id) ?? []
     const previous = entries.at(-1)
-    if (previous?.role === 'tool-group') previous.tools.push(message)
-    else
+    if (previous?.role === 'tool-group') {
+      previous.tools.push(message)
+      previous.recoveryCards.push(...recoveryCards)
+    } else
       entries.push({
         id: `group:${message.id}`,
         role: 'tool-group',
         tools: [message],
+        recoveryCards: [...recoveryCards],
         autoCollapse: false,
       })
   }
@@ -515,6 +550,19 @@ onBeforeUnmount(() => {
 
 <template>
   <ExamPaperModal @exported="emit('examExported')" />
+  <DiscoveryLoginDialog
+    class="agent-discovery-login"
+    :show="discoveryLoginOpen"
+    :target="discoveryRecovery.sourceLogin.value"
+    :platform="loginPlatform"
+    :account="selectedAccount"
+    :state="qrState"
+    :busy="qrBusy"
+    :error="qrError"
+    @close="closeDiscoveryRecovery"
+    @login="discoveryRecovery.login"
+    @verify="discoveryRecovery.verifyLogin"
+  />
   <div class="agent-layout" :class="{ dark }">
     <main class="agent-main">
       <div class="agent-intro">
@@ -523,11 +571,17 @@ onBeforeUnmount(() => {
       <div ref="messagePane" class="agent-messages" aria-live="polite">
         <div v-if="!timeline.length && !compacting" class="agent-empty">{{ t('agent.empty') }}</div>
         <template v-for="entry in timeline" :key="entry.id">
-          <AgentToolGroup
-            v-if="entry.role === 'tool-group'"
-            :tools="entry.tools"
-            :auto-collapse="entry.autoCollapse"
-          />
+          <template v-if="entry.role === 'tool-group'">
+            <AgentToolGroup :tools="entry.tools" :auto-collapse="entry.autoCollapse" />
+            <AgentDiscoveryRecovery
+              v-if="entry.recoveryCards.length"
+              :cards="entry.recoveryCards"
+              :login-open="discoveryLoginOpen"
+              :verification-state="verificationState"
+              :verification-busy="verificationBusy"
+              @open="openDiscoveryRecovery"
+            />
+          </template>
           <ExamPaperCard
             v-else-if="entry.role === 'exam-paper'"
             :paper-id="entry.paperId"
@@ -578,12 +632,6 @@ onBeforeUnmount(() => {
             </div>
           </article>
         </template>
-        <AgentDiscoveryRecovery
-          :messages="messages"
-          :conversation-id="currentId"
-          :enabled="mcpEnabled"
-          @recovered="currentId && agentStore.queueDiscoveryContinuation(currentId, $event)"
-        />
         <div v-if="compacting" class="agent-compact-running" role="status">
           <span class="agent-compact-running-icon" aria-hidden="true">⌘</span>
           <span class="agent-compact-running-name">compact</span>
@@ -591,6 +639,7 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="thinking" class="agent-thinking">{{ t('agent.thinking') }}</p>
       </div>
+      <div v-if="discoveryError" class="agent-error" role="alert">{{ discoveryError }}</div>
       <div v-if="error && !unverifiedSubmission" class="agent-error" role="alert">
         {{ error }}
       </div>

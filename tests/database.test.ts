@@ -68,7 +68,7 @@ describe('职迹最终数据库结构和业务服务', () => {
       expect(
         (saved.prepare('SELECT value FROM snapshot_probe').get() as { value: string }).value,
       ).toBe('before-update')
-      expect(saved.pragma('user_version', { simple: true })).toBe(9)
+      expect(saved.pragma('user_version', { simple: true })).toBe(10)
     } finally {
       saved.close()
     }
@@ -89,7 +89,7 @@ describe('职迹最终数据库结构和业务服务', () => {
     expect(() => new DatabaseManager(paths)).toThrow(/persistent schema/)
     const unchanged = new Database(paths.database, { readonly: true })
     try {
-      expect(unchanged.pragma('user_version', { simple: true })).toBe(9)
+      expect(unchanged.pragma('user_version', { simple: true })).toBe(10)
       expect(unchanged.prepare('SELECT * FROM sqlite_master ORDER BY name').all()).toEqual(schema)
     } finally {
       unchanged.close()
@@ -206,7 +206,7 @@ describe('职迹最终数据库结构和业务服务', () => {
           .get() as { count: number }
       ).count,
     ).toBe(0)
-    expect(database!.db.pragma('user_version', { simple: true })).toBe(9)
+    expect(database!.db.pragma('user_version', { simple: true })).toBe(10)
     expect(
       database!.db.prepare('SELECT * FROM builtin_company_catalog_state WHERE id = 1').get(),
     ).toEqual({
@@ -292,7 +292,7 @@ describe('职迹最终数据库结构和业务服务', () => {
     const unsupportedDatabasePath = path.join(unsupportedRoot, 'data', 'zhiji.db')
     fs.mkdirSync(path.dirname(unsupportedDatabasePath), { recursive: true })
     const rawDatabase = new Database(unsupportedDatabasePath)
-    rawDatabase.pragma('user_version = 10')
+    rawDatabase.pragma('user_version = 11')
     rawDatabase.close()
     const originalHash = createHash('sha256')
       .update(fs.readFileSync(unsupportedDatabasePath))

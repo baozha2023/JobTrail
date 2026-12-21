@@ -211,7 +211,7 @@ describe('company nature dictionary and business operations', () => {
       isBuiltin: false,
       companyNature: 'state_owned',
     })
-    validateDatabaseVersion(c.database.db, 9)
+    validateDatabaseVersion(c.database.db, 10)
   })
 
   it('rolls back nature and catalog state together when synchronization fails', () => {
@@ -230,7 +230,7 @@ describe('company nature dictionary and business operations', () => {
     ).toThrow('nature sync failure')
     expect(c.database.db.prepare('SELECT * FROM companies ORDER BY id').all()).toEqual(before)
     expect(c.services.companyCatalog.status()).toEqual(state)
-    validateDatabaseVersion(c.database.db, 9)
+    validateDatabaseVersion(c.database.db, 10)
   })
 
   it('resolves company references and confirmation previews from saved data', () => {
@@ -261,7 +261,7 @@ describe('company nature dictionary and business operations', () => {
   ])('rejects dictionary corruption without repairing rows: %s', (sql) => {
     c.database.db.exec(sql)
     const before = c.database.db.prepare('SELECT * FROM company_natures').all()
-    expect(() => validateDatabaseVersion(c.database.db, 9)).toThrow(
+    expect(() => validateDatabaseVersion(c.database.db, 10)).toThrow(
       'Invalid company nature dictionary',
     )
     expect(c.database.db.prepare('SELECT * FROM company_natures').all()).toEqual(before)

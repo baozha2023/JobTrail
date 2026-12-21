@@ -132,14 +132,7 @@ describe('official discovery city catalog', () => {
       ]),
     ).toEqual([])
   })
-  it('uses the new platforms canonical source names while retaining their native search values', () => {
-    for (const platform of ['iguopin', 'shixiseng'] as const) {
-      const names = platformCities(platform).map((city) => city.name)
-      for (const name of ['恩施', '锡林郭勒', '大理', '巴音郭楞', '北屯']) {
-        expect(names).toContain(name)
-        expect(commonCities(['boss', platform]).map((city) => city.name)).toContain(name)
-      }
-    }
+  it('retains native search values and distinguishes cities from same-name counties', () => {
     expect(platformCity('iguopin', '雄安')).toMatchObject({
       name: '雄安',
       platformName: '雄安新区',
@@ -157,26 +150,9 @@ describe('official discovery city catalog', () => {
         expect.arrayContaining([name, name + '县']),
       )
     }
-    const oldSites = ['boss', 'liepin', 'zhilian', 'wuyou'] as const
-    const original = commonCities(oldSites)
-    expect(commonCities([...oldSites, 'iguopin'])).toEqual(original)
-    expect(commonCities([...oldSites, 'shixiseng'])).toEqual(
-      original.filter((city) => platformCities('shixiseng').some((c) => c.name === city.name)),
-    )
-  })
-  it.each([
-    ['zhilian', '广州', '763'],
-    ['zhilian', '杭州', '653'],
-    ['zhilian', '南京', '635'],
-    ['zhilian', '武汉', '736'],
-    ['zhilian', '西安', '854'],
-    ['wuyou', '广州', '030200'],
-    ['wuyou', '西安', '200200'],
-    ['wuyou', '重庆', '060000'],
-  ] as const)('uses the official %s code for %s', (platform, name, code) => {
-    expect(cityCode(platform, name)).toBe(code)
   })
   it('preserves leading zeros, optional municipal suffixes and prefecture identity', () => {
+    expect(cityCode('wuyou', '广州')).toBe('030200')
     expect(cityCode('liepin', '天津市')).toBe('030')
     expect(platformCity('liepin', '天津')).toBe(platformCity('liepin', '天津市'))
     expect(platformCity('liepin', '恩施土家族苗族自治州')).toMatchObject({

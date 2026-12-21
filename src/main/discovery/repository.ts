@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   platforms,
+  DISCOVERY_HISTORY_PAGE_SIZE,
   jobListSchema,
   searchQuerySchema,
   sourceProgressSchema,
@@ -433,15 +434,15 @@ export class DiscoveryRepository {
     for (const { id, score } of scores) update.run(score, run.id, id)
   }
   history(page: number) {
-    z.number().int().min(1).parse(page)
-    return {
+    const size = DISCOVERY_HISTORY_PAGE_SIZE
+    return this.db.transaction(() => ({
       items: (
         this.db
-          .prepare('SELECT id FROM discovery_runs ORDER BY created_at DESC,id LIMIT 20 OFFSET ?')
-          .all((page - 1) * 20) as { id: string }[]
+          .prepare('SELECT id FROM discovery_runs ORDER BY created_at DESC,id LIMIT ? OFFSET ?')
+          .all(size, (page - 1) * size) as { id: string }[]
       ).map((r) => this.run(r.id)),
       total: (this.db.prepare('SELECT COUNT(*) n FROM discovery_runs').get() as { n: number }).n,
-    }
+    }))()
   }
   remove(ids: string[]) {
     ids = [...new Set(z.array(z.string().uuid()).max(100).parse(ids))]

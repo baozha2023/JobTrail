@@ -79,6 +79,7 @@ const invoke = async <K extends IpcChannel>(
 const zhijiApi: ZhijiApi = {
   discovery: {
     status: (...args) => invoke('discovery:status', ...args),
+    checkAccount: (...args) => invoke('discovery:checkAccount', ...args),
     start: (...args) => invoke('discovery:start', ...args),
     run: (...args) => invoke('discovery:run', ...args),
     list: (...args) => invoke('discovery:list', ...args),

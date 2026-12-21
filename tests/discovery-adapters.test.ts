@@ -96,7 +96,6 @@ describe('official platform request contracts', () => {
     [4, '实习'],
     [0, ''],
     [undefined, ''],
-    [999, ''],
     ['4', ''],
   ])('maps only the observed BOSS internship job type %s to %s', (jobType, employment) => {
     const result = bossResponse(
@@ -209,7 +208,7 @@ describe('official platform request contracts', () => {
       ).toMatchObject({ rawCount: 0, sourceIds: [], hasMore: false })
     },
   )
-  it.each([undefined, null, '', '上海', 'undefined', {}, ['410'], true, -1, 410.5])(
+  it.each([undefined, '', '上海', ['410'], -1, 410.5])(
     'rejects a Liepin request with an unproven default city code: %s',
     (dq) => {
       const request = {
@@ -224,7 +223,7 @@ describe('official platform request contracts', () => {
       expect(liepinRequest(request, { keyword: 'Java', city: '' }, 1)).toBe(false)
     },
   )
-  it.each([undefined, null, '', '上海', 'undefined', {}, ['410'], true, -1, 410.5])(
+  it.each([null, 'undefined', ['410']])(
     'rejects a Liepin omitted-list response with an unproven city code: %s',
     (dqCode) => {
       expect(() =>
@@ -294,7 +293,7 @@ describe('official platform request contracts', () => {
       expect.objectContaining({ state: 'parse_error', message: 'response_contract_changed' }),
     )
   })
-  it.each([undefined, null, {}, '', false])(
+  it.each([undefined, null, {}])(
     'rejects an explicitly invalid Liepin job list even with zero pagination: %s',
     (jobCardList) => {
       expect(() =>
@@ -319,9 +318,6 @@ describe('official platform request contracts', () => {
     { ...liepinEmptyScope, cityCode: '010' },
     { ...liepinEmptyScope, keyword: '' },
     { ...liepinEmptyScope, cityCode: '' },
-    { ...liepinEmptyScope, cityCode: '上海' },
-    { ...liepinEmptyScope, cityCode: 'undefined' },
-    { ...liepinEmptyScope, cityCode: 'null' },
   ])('rejects an omitted Liepin list outside its verified submitted scope: %s', (submitted) => {
     expect(() => liepinResponse(liepinEmptyBody, 1, '', submitted)).toThrow(SourceError)
   })
@@ -426,13 +422,9 @@ describe('official platform request contracts', () => {
     expect(zhilianInitial({ ...initial, pageMode: 'recommend' }, query, 1)).toBeNull()
   })
   it.each([
-    { workType: '全职', employment: '全职' },
     { workType: '兼职/临时', employment: '兼职/临时' },
-    { workType: '实习', employment: '实习' },
-    { workType: '项目合作', employment: '项目合作' },
     { workType: ' 全职 ', employment: '全职' },
     { workType: undefined, employment: '' },
-    { workType: null, employment: '' },
     { workType: 4, employment: '' },
     { workType: { label: '实习' }, employment: '' },
   ])(

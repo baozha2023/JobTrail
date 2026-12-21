@@ -1,22 +1,33 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { z } from 'zod'
 import type { AgentMessage } from '../../shared/types'
 import {
-  discoveryRunOutputSchema,
-  discoveryStatusOutputSchema,
-  discoveryJobOutputSchema,
+  discoveryToolRunId,
   needsHumanAction,
-  platforms as allPlatforms,
+  platformSchema,
+  readToolObject,
+  type HumanActionState,
   type JobPlatform,
   type PlatformStatus,
   type SearchRun,
-  type SourceState,
   type DiscoveryRecoveryTarget,
+  type DiscoverySearchRecoveryTarget,
 } from '../../shared/job-discovery'
 import { useDiscoveryRecovery } from './useDiscoveryRecovery'
 import { errorCode, getErrorMessage } from '../utils/errors'
 import { reportRendererFault } from '../diagnostics'
+
+export type AgentDiscoveryRecoveryCard = DiscoveryRecoveryTarget & {
+  state: HumanActionState
+  key: string
+}
+
+type ToolPosition = { messageId: string; index: number }
+function rememberContext<K>(contexts: Map<K, ToolPosition>, key: K, position: ToolPosition) {
+  // Anchor each recovery card to its first related tool, even after later replies.
+  const existing = contexts.get(key)
+  if (!existing || position.index < existing.index) contexts.set(key, position)
+}
 
 export function useAgentDiscoveryRecovery(
   props: {
@@ -24,91 +35,69 @@ export function useAgentDiscoveryRecovery(
     conversationId: string | null
     enabled: boolean
   },
-  recovered: (target: DiscoveryRecoveryTarget) => void,
+  recovered: (target: DiscoverySearchRecoveryTarget) => void,
 ) {
   const { t } = useI18n()
   const api = window.zhijiApi.discovery
   const runs = ref<Record<string, SearchRun>>({})
   const accountStates = ref<PlatformStatus[]>([])
-  const jobPlatforms = ref<JobPlatform[]>([])
+  const jobPlatforms = reactive(new Map<string, JobPlatform>())
   const error = ref('')
-  const pendingRecovery = shallowRef<DiscoveryRecoveryTarget | null>(null)
+  const pendingRecovery = shallowRef<DiscoverySearchRecoveryTarget | null>(null)
   const unavailableRuns = reactive(new Set<string>())
   let sequence = 0
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const runTools = new Set([
-    'start_job_search',
-    'get_job_search',
-    'continue_job_search',
-    'cancel_job_search',
-    'list_discovered_jobs',
-    'list_job_search_history',
-    'get_discovered_job',
-  ])
-
-  function object(text: string | null): Record<string, unknown> {
-    if (!text) return {}
-    try {
-      const value: unknown = JSON.parse(text)
-      return value && typeof value === 'object' && !Array.isArray(value)
-        ? (value as Record<string, unknown>)
-        : {}
-    } catch {
-      return {}
-    }
-  }
 
   const contexts = computed(() => {
-    const searches = new Map<string, SearchRun | null>()
-    const platforms = new Map<JobPlatform, PlatformStatus | null>()
-    const jobs = new Set<string>()
-    for (const message of props.messages) {
+    const searches = new Map<string, ToolPosition>()
+    const platforms = new Map<JobPlatform, ToolPosition>()
+    const jobs = new Map<string, ToolPosition>()
+    for (const [index, message] of props.messages.entries()) {
       if (message.role !== 'tool' || message.result === null) continue
-      const result = object(message.result)
-      const args = object(message.args)
-      if (runTools.has(message.name)) {
-        const id = z.string().uuid().safeParse(args.runId)
-        if (id.success) searches.set(id.data, searches.get(id.data) ?? null)
-        const items =
-          message.name === 'list_job_search_history' && Array.isArray(result.items)
-            ? result.items
-            : [result.item]
-        for (const item of items) {
-          const run = discoveryRunOutputSchema.safeParse(item)
-          if (run.success && z.string().uuid().safeParse(run.data.id).success)
-            searches.set(run.data.id, run.data)
-        }
-        if (message.name === 'get_discovered_job' && !id.success) {
-          const job = discoveryJobOutputSchema.safeParse(result.item)
-          if (job.success) platforms.set(job.data.platform, null)
-          else if (typeof args.jobId === 'string' && args.jobId.length <= 100) jobs.add(args.jobId)
-        }
-      }
-      if (message.name === 'get_job_platform_status') {
-        for (const platform of allPlatforms) platforms.set(platform, null)
-        for (const item of Array.isArray(result.items) ? result.items : []) {
-          const account = discoveryStatusOutputSchema.safeParse(item)
-          if (account.success) platforms.set(account.data.platform, account.data)
+      const position = { messageId: message.id, index }
+      const { name } = message
+      const id = discoveryToolRunId(message)
+      if (id) {
+        rememberContext(searches, id, position)
+      } else if (name === 'get_discovered_job') {
+        const item = readToolObject(message.result)?.item
+        const args = readToolObject(message.args)
+        const platform =
+          item && typeof item === 'object' && 'platform' in item
+            ? platformSchema.safeParse(item.platform).data
+            : undefined
+        if (platform) rememberContext(platforms, platform, position)
+        else if (typeof args?.jobId === 'string' && args.jobId.length <= 100)
+          rememberContext(jobs, args.jobId, position)
+      } else if (name === 'get_job_platform_status') {
+        const items = readToolObject(message.result)?.items
+        for (const item of Array.isArray(items) ? items : []) {
+          const platform = platformSchema.safeParse(item?.platform).data
+          if (platform) rememberContext(platforms, platform, position)
         }
       }
     }
     return { searches, platforms, jobs }
   })
 
-  type RecoveryCard = DiscoveryRecoveryTarget & { state: SourceState; key: string }
-  const cards = computed<RecoveryCard[]>(() => {
-    if (!props.enabled) return []
-    const items: RecoveryCard[] = []
+  const cardsByMessage = computed(() => {
+    const cards = new Map<string, AgentDiscoveryRecoveryCard[]>()
+    if (!props.enabled) return cards
+    function addCard(messageId: string, card: AgentDiscoveryRecoveryCard): void {
+      const group = cards.get(messageId)
+      if (group) group.push(card)
+      else cards.set(messageId, [card])
+    }
     const covered = new Set<JobPlatform>()
-    for (const [id, original] of contexts.value.searches) {
+    for (const [id, { messageId }] of contexts.value.searches) {
       if (unavailableRuns.has(id)) continue
-      const run = runs.value[id] ?? original
+      const run = runs.value[id]
       if (!run || run.state === 'cancelled' || run.state === 'interrupted') continue
       for (const source of run.sources) {
         if (!needsHumanAction(source.state)) continue
         covered.add(source.platform)
-        items.push({
+        addCard(messageId, {
           runId: id,
           platform: source.platform,
           state: source.state,
@@ -117,13 +106,16 @@ export function useAgentDiscoveryRecovery(
       }
     }
     const accounts = new Map(contexts.value.platforms)
-    for (const platform of jobPlatforms.value) accounts.set(platform, null)
-    for (const [platform, original] of accounts) {
-      const account = accountStates.value.find((item) => item.platform === platform) ?? original
-      if (!covered.has(platform) && account && needsHumanAction(account.state))
-        items.push({ platform, state: account.state, key: platform })
+    for (const [jobId, position] of contexts.value.jobs) {
+      const platform = jobPlatforms.get(jobId)
+      if (platform) rememberContext(accounts, platform, position)
     }
-    return items
+    for (const [platform, { messageId }] of accounts) {
+      const account = accountStates.value.find((item) => item.platform === platform)
+      if (!covered.has(platform) && account && needsHumanAction(account.state))
+        addCard(messageId, { platform, state: account.state, key: platform })
+    }
+    return cards
   })
 
   function fail(cause: unknown) {
@@ -155,11 +147,6 @@ export function useAgentDiscoveryRecovery(
     restoreBrowser: async () => {},
     account: (platform) => accountStates.value.find((item) => item.platform === platform),
     fail,
-    recovered: (target) => {
-      if (pendingRecovery.value !== target || disposed || !props.enabled) return
-      pendingRecovery.value = null
-      recovered(target)
-    },
   })
   const { accounts, loginPlatform, qrState, qrBusy, qrError, verificationState, verificationBusy } =
     recovery
@@ -179,7 +166,7 @@ export function useAgentDiscoveryRecovery(
       await refreshAccounts()
       if (seq !== sequence || disposed) return
       const target = pendingRecovery.value
-      const run = target?.runId ? runs.value[target.runId] : null
+      const run = target ? runs.value[target.runId] : null
       if (run?.state === 'cancelled' || run?.state === 'interrupted') {
         pendingRecovery.value = null
         return
@@ -189,10 +176,7 @@ export function useAgentDiscoveryRecovery(
         target &&
         !verificationState.value &&
         !accounts.value &&
-        ((source && (source.state === 'completed' || source.state === 'partial')) ||
-          (!target.runId &&
-            accountStates.value.find((item) => item.platform === target.platform)?.state ===
-              'authenticated'))
+        (source?.state === 'completed' || source?.state === 'partial')
       ) {
         pendingRecovery.value = null
         recovered(target)
@@ -202,9 +186,10 @@ export function useAgentDiscoveryRecovery(
     } finally {
       if (
         seq === sequence &&
+        !timer &&
         !disposed &&
         props.enabled &&
-        (cards.value.length ||
+        (cardsByMessage.value.size ||
           verificationState.value ||
           accounts.value ||
           Object.values(runs.value).some((run) => ['queued', 'running'].includes(run.state)))
@@ -213,10 +198,10 @@ export function useAgentDiscoveryRecovery(
     }
   }
 
-  async function open(card: RecoveryCard) {
+  async function open(card: AgentDiscoveryRecoveryCard) {
     const seq = sequence
     error.value = ''
-    pendingRecovery.value = card
+    pendingRecovery.value = card.runId ? { runId: card.runId, platform: card.platform } : null
     const opened = await recovery.openVerification(card, card.state)
     if (seq !== sequence || disposed) return
     if (!opened) pendingRecovery.value = null
@@ -240,7 +225,7 @@ export function useAgentDiscoveryRecovery(
       if (!previous || value[0] !== previous[0] || !value[1]) {
         runs.value = {}
         accountStates.value = []
-        jobPlatforms.value = []
+        jobPlatforms.clear()
         unavailableRuns.clear()
         error.value = ''
         pendingRecovery.value = null
@@ -254,22 +239,16 @@ export function useAgentDiscoveryRecovery(
         }
       }
       if (seq !== sequence || !value[1] || disposed) return
-      for (const [id, run] of contexts.value.searches)
-        if (run && !runs.value[id]) runs.value[id] = run
-      for (const jobId of contexts.value.jobs) {
+      for (const jobId of contexts.value.jobs.keys()) {
         try {
           const job = await api.detail({ jobId, mode: 'snapshot' })
           if (seq !== sequence || disposed) return
-          if (!jobPlatforms.value.includes(job.platform)) jobPlatforms.value.push(job.platform)
+          jobPlatforms.set(jobId, job.platform)
         } catch (cause) {
           if (seq === sequence && !disposed) fail(cause)
         }
       }
-      if (
-        contexts.value.searches.size ||
-        contexts.value.platforms.size ||
-        jobPlatforms.value.length
-      )
+      if (contexts.value.searches.size || contexts.value.platforms.size || jobPlatforms.size)
         await tick()
     },
     { immediate: true },
@@ -282,7 +261,7 @@ export function useAgentDiscoveryRecovery(
     void recovery.dispose().catch((cause) => reportRendererFault('agent.discovery-cleanup', cause))
   })
   return {
-    cards,
+    cardsByMessage,
     error,
     recovery,
     accounts,

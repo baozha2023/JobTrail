@@ -15,6 +15,7 @@ const conversations = [
   { id: 'chat-a', title: 'A', createdAt: 1, updatedAt: 1 },
   { id: 'chat-b', title: 'B', createdAt: 2, updatedAt: 2 },
 ]
+const runId = '22222222-2222-4222-8222-222222222222'
 const usage: AgentHistory['usage'] = {
   inputTokens: 0,
   outputTokens: 0,
@@ -37,9 +38,13 @@ it('submits internal notifications to Main while running, preserves drafts, and 
     state = store.session('chat-a')
   state.activity = 'running'
   state.draftParts = [{ kind: 'text', text: 'keep draft' }]
-  const card = { platform: 'boss' as const, state: 'challenge', reason: 'visible UI only' }
+  const card = { platform: 'boss' as const, runId, state: 'challenge', reason: 'visible UI only' }
   await store.queueDiscoveryContinuation('chat-a', card)
-  expect(notifyDiscovery).toHaveBeenCalledWith('chat-a', { platform: 'boss' }, expect.any(String))
+  expect(notifyDiscovery).toHaveBeenCalledWith(
+    'chat-a',
+    { platform: 'boss', runId },
+    expect.any(String),
+  )
   expect(send).not.toHaveBeenCalled()
   expect(state.draftParts).toEqual([{ kind: 'text', text: 'keep draft' }])
 })
@@ -54,7 +59,7 @@ it('retains drafts on a rejected notification without retrying or reconciling or
   const store = useAgentStore(),
     state = store.session('chat-a')
   state.draftParts = [{ kind: 'text', text: 'keep' }]
-  await store.queueDiscoveryContinuation('chat-a', { platform: 'boss' })
+  await store.queueDiscoveryContinuation('chat-a', { platform: 'boss', runId })
   expect(notifyDiscovery).toHaveBeenCalledOnce()
   expect(history).not.toHaveBeenCalled()
   expect(state.draftParts).toEqual([{ kind: 'text', text: 'keep' }])
@@ -75,7 +80,7 @@ it('reconciles a lost discovery notification receipt without sending a duplicate
   const store = useAgentStore(),
     state = store.session('chat-a')
   state.draftParts = [{ kind: 'text', text: 'keep' }]
-  await store.queueDiscoveryContinuation('chat-a', { platform: 'boss' })
+  await store.queueDiscoveryContinuation('chat-a', { platform: 'boss', runId })
   expect(notifyDiscovery).toHaveBeenCalledOnce()
   expect(submission).toHaveBeenCalledWith('chat-a', notifyDiscovery.mock.calls[0][2])
   expect(history).toHaveBeenCalledOnce()

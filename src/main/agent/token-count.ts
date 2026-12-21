@@ -58,7 +58,7 @@ export function contextMessage(message: BaseMessage) {
           }))
         : undefined,
     tool_call_id: message instanceof ToolMessage ? message.tool_call_id : undefined,
-    function_call: message.additional_kwargs.function_call,
+    response_items: message instanceof AIMessage ? message.response_metadata.output : undefined,
   }
 }
 
@@ -66,12 +66,10 @@ export function countMessageTokens(model: string, messages: BaseMessage[]) {
   const count = (text: MessageContent) => countTextTokens(model, text)
   const countPerMessage = messages.map((message) => {
     const wire = contextMessage(message)
-    let tokens =
-      count(message.content) + count(wire.role) + (model === 'gpt-3.5-turbo-0301' ? 4 : 3)
-    if (wire.name) tokens += count(wire.name) + (model === 'gpt-3.5-turbo-0301' ? -1 : 1)
+    let tokens = count(message.content) + count(wire.role) + 3
+    if (wire.name) tokens += count(wire.name) + 1
     if (wire.tool_calls) tokens += count(JSON.stringify(wire.tool_calls))
     if (wire.tool_call_id) tokens += count(wire.tool_call_id)
-    if (wire.function_call) tokens += count(JSON.stringify(wire.function_call))
     if (Array.isArray(message.content))
       tokens +=
         message.content.filter((part) => typeof part === 'object' && part.type === 'image_url')

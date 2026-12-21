@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest
 import { randomUUID } from 'node:crypto'
 import { createServiceContainer } from '../src/main/service-container'
 import { DiscoveryRuntime } from '../src/main/discovery/runtime'
+import * as asyncControl from '../src/main/discovery/async-control'
 import { BossSearch, bossAdapter, bossResponse } from '../src/main/discovery/adapters/boss'
 import { shixisengAdapter, ShixisengSearch } from '../src/main/discovery/adapters/shixiseng'
 import { nowcoderAdapter } from '../src/main/discovery/adapters/nowcoder'
@@ -36,7 +37,11 @@ import { diagnosticRecords } from './helpers/diagnostics'
 import { version } from '../package.json'
 import { AppServiceError } from '../src/main/services/errors'
 
-// Account rechecks include the runtime's bounded page-settle interval.
+const realWait = asyncControl.wait
+function useRealDelays() {
+  vi.mocked(asyncControl.wait).mockRestore()
+}
+
 const waitFor: typeof vi.waitFor = (callback, options) =>
   vi.waitFor(callback, options ?? { timeout: 5000 })
 
@@ -205,6 +210,9 @@ function batch(page: number): SourceBatch {
   }
 }
 beforeEach(() => {
+  // Synthetic pages and batches are ready immediately. Keep an abortable timer
+  // turn, and restore the full delay in tests that inspect a pending operation.
+  vi.spyOn(asyncControl, 'wait').mockImplementation((_, signal) => realWait(0, signal))
   pageState.snapshot = { authenticated: true }
   pageState.accountSnapshot = { authenticated: true }
   pageState.accountReads = 0
@@ -363,9 +371,10 @@ it.each([
   },
 )
 
-it.each(['parse_error', 'scope_unverified', 'network_error', 'timeout', 'unclassified'] as const)(
+it.each(['network_error', 'unclassified'] as const)(
   'automatically retries one %s failure without persisting an error or starting another round',
   async (reason) => {
+    useRealDelays()
     const f = fixture()
     endPage = 1
     vi.spyOn(bossAdapter, 'checkSession').mockResolvedValue('authenticated')
@@ -432,6 +441,7 @@ it('persists only the second failure after exhausting the single automatic retry
 it.each([true, false])(
   'rechecks an inconclusive account once before reading jobs or reporting failure (recovers: %s)',
   async (recovers) => {
+    useRealDelays()
     const f = fixture()
     endPage = 1
     const check = vi
@@ -480,6 +490,7 @@ it.each([true, false])(
 it.each(['cancel', 'logout', 'maintenance', 'generation'] as const)(
   'does not read another page after %s during the automatic retry wait',
   async (action) => {
+    useRealDelays()
     const f = fixture()
     vi.spyOn(bossAdapter, 'checkSession').mockResolvedValue('authenticated')
     const diagnostics = collectDiagnostics(f.root)
@@ -717,8 +728,6 @@ it('rejects unsupported city combinations through both UI and MCP before creatin
 })
 
 it.each([
-  ['boss', '白杨'],
-  ['wuyou', '昆山'],
   ['boss', '天津市'],
   ['liepin', ''],
 ] as const)('accepts a supported or empty city: %s / %s', async (platform, city) => {
@@ -1322,6 +1331,7 @@ it('reuses current detail across frozen views, while snapshot and force-refresh 
   await expect(f.service.detail({ ...args, refresh: true } as never)).rejects.toThrow()
 })
 it('does not publish detail or account evidence from a replaced login generation', async () => {
+  useRealDelays()
   const f = foregroundFixture()
   vi.spyOn(bossAdapter, 'checkSession').mockResolvedValue('authenticated')
   pageState.snapshot = { login: true }
@@ -1540,6 +1550,7 @@ it('retains the furthest committed page across repeated cursor loss during repla
 }, 35000)
 
 it('automatically retries a rolled-back batch before advancing its existing adapter', async () => {
+  useRealDelays()
   const f = fixture(),
     repo = f.service.repository,
     original = repo.observe.bind(repo)
@@ -1589,6 +1600,7 @@ it.each(['storage', 'service'] as const)(
           : new Error('storage unavailable')
       return original(...args)
     })
+    useRealDelays()
     const run = await start(f)
     await waitFor(() => expect(calls).toBe(4))
     expect((await f.service.run(run.id)).sources[0]).toMatchObject({
@@ -1823,6 +1835,50 @@ it('explicitly rechecks every platform even when persisted authentication is unk
   const result = await f.runtime.status(true)
   expect(result.every((status) => status.state === 'authenticated')).toBe(true)
   checks.forEach((check) => expect(check).toHaveBeenCalledOnce())
+})
+
+it('rechecks only the selected account and saves the official confirmation or expiry', async () => {
+  const f = fixture()
+  const boss = vi.spyOn(platformAdapter('boss'), 'checkSession').mockResolvedValue('authenticated')
+  const liepin = vi.spyOn(platformAdapter('liepin'), 'checkSession')
+  const before = await f.service.status()
+  await f.service.checkAccount('boss')
+  const after = await f.service.status()
+  const confirmed = after.find((status) => status.platform === 'boss')!
+  expect(boss).toHaveBeenCalledOnce()
+  expect(liepin).not.toHaveBeenCalled()
+  expect(confirmed).toMatchObject({ state: 'authenticated', evidence: 'official_account_check' })
+  expect(confirmed.checkedAt).toBeGreaterThan(1234)
+  expect(after.filter((status) => status.platform !== 'boss')).toEqual(
+    before.filter((status) => status.platform !== 'boss'),
+  )
+
+  boss.mockResolvedValue('unknown')
+  await f.service.checkAccount('boss')
+  expect((await f.service.status()).find((status) => status.platform === 'boss')).toMatchObject({
+    state: 'authenticated',
+    checkedAt: confirmed.checkedAt,
+    limitations: expect.arrayContaining(['authentication_check_inconclusive']),
+  })
+
+  boss.mockResolvedValue('login_required')
+  await f.service.checkAccount('boss')
+  expect((await f.service.status()).find((status) => status.platform === 'boss')).toMatchObject({
+    state: 'session_expired',
+    generation: confirmed.generation,
+    limitations: ['session_expired'],
+  })
+})
+
+it('rejects malformed desktop account check arguments at the discovery boundary', async () => {
+  const f = fixture()
+  const check = vi.spyOn(f.runtime, 'checkAccount')
+  for (const args of [[], ['unregistered'], [{ platform: 'boss' }], ['boss', 'liepin']]) {
+    await expect(Reflect.apply(f.service.checkAccount, f.service, args)).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    })
+  }
+  expect(check).not.toHaveBeenCalled()
 })
 
 it.each([

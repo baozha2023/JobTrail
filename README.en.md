@@ -11,7 +11,7 @@ JobTrail is a local desktop app for managing your job search on Windows. Keep co
 - **Job discovery (Beta)** supports searching BOSS, Liepin, Zhilian, 51job, Guopin, Shixiseng, Yupao, Nowcoder, and NCSS. Sign in with QR codes, filter salaries, rank results by relevance, and browse job details and search history. Add a company when saving a job and open linked applications directly from discovery.
 - **Resume management**: Keep multiple resumes and track which one you used for each application.
 - **Calendar and reminders**: Schedule interviews, assessments, and deadlines with local notifications.
-- **AI assistant**: Connect your chosen model, reference resumes and roles, assess resume fit, and generate practice exams. View context usage, compact conversations, or connect external AI tools through MCP.
+- **AI assistant** lets you connect a model that supports the Responses API and input token counting. Reference resumes and roles, assess resume fit, generate practice exams, track context usage, and compact conversations.
 - **Data backup**: Export and import complete backups of your records, settings, resumes, and chat attachments.
 - **Exam PDF export**: Export saved practice questions with answers and explanations below each question or at the end, including partially generated exams.
 
@@ -53,9 +53,10 @@ The installer, uninstaller, and app on first launch use English on English-langu
 
 You can start managing applications right away. Guided tours introduce the app and job discovery on first use, and can be restarted from Settings.
 
-- **Search for jobs**: Sign in to recruitment platforms with their official QR codes in account management, then enter a keyword and choose a location. Recoverable collection errors are retried once before a source warning appears. Follow any sign-in or website-verification prompts to continue. Some platforms require another scan after restarting; search history and saved applications remain available.
-- **Use the AI assistant**: Enter your model service URL, model name, and API key in Settings, then reference jobs, resumes, and other content in chat.
-- **Connect external AI tools**: Copy the connection configuration from the MCP page in Settings. MCP is enabled by default and can be turned off; live job discovery starts JobTrail in the system tray when needed.
+- **Search for jobs.** Sign in with the platform’s official QR code. Choose **View status** to recheck one account, then enter a keyword and choose a location. JobTrail retries recoverable errors once. Some platforms require another scan after restarting. Your search history and saved applications remain available.
+- **Use the AI assistant.** Enter your model service URL, model ID, and API key in Settings. Starting with v2.11.0, the service must support both OpenAI Responses API routes, `/responses` and `/responses/input_tokens`. Upgrading preserves your settings. If your service only supports Chat Completions, switch to a service that supports both routes.
+- **Search in chat.** JobTrail waits locally for up to 90 seconds per search. You can stop waiting at any time. Use the card below the relevant tool group to sign in or complete verification. The assistant continues when that search recovers. Signing in separately does not start a search or send a chat message.
+- **Connect external AI tools.** Copy the MCP configuration from Settings. MCP is enabled by default and can be turned off. Live job discovery starts JobTrail in the system tray when needed. Refresh external clients’ tool definitions after upgrading to v2.11.0 to pick up the [updated job discovery fields](docs/job-discovery.md#mcp-与智能体).
 
 Dynamic web reading requires an installed, up-to-date **Microsoft Edge Stable**. Local reminders require the app to remain running; you can hide the window in the system tray.
 

@@ -226,17 +226,19 @@ export class DiscoveryRuntime implements DiscoveryLive {
     this.writable()
     await Promise.all(
       platforms.map((p) =>
-        this.lane(p, async () => {
-          try {
-            await this.checkAuthentication(p, AbortSignal.timeout(15000))
-          } catch (error) {
-            // An unreachable site is not evidence of logout.
-            captureError(error, { operation: `discovery.${p}.status`, level: 'warn' })
-          }
+        this.checkAccount(p).catch((error) => {
+          // An unreachable site is not evidence of logout.
+          captureError(error, { operation: `discovery.${p}.status`, level: 'warn' })
         }),
       ),
     )
     return this.service.repository.status()
+  }
+  async checkAccount(p: JobPlatform): Promise<void> {
+    this.writable(p)
+    await this.lane(p, async () => {
+      await this.checkAuthentication(p, AbortSignal.timeout(15000))
+    })
   }
   private async checkAuthentication(p: JobPlatform, signal: AbortSignal) {
     this.writable(p)

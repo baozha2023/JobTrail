@@ -307,6 +307,9 @@ export class DiscoveryBrokerClient implements DiscoveryLive {
   async status(check = false) {
     return this.connect('status', [check]) as ReturnType<DiscoveryLive['status']>
   }
+  async checkAccount(): Promise<never> {
+    throw new AppServiceError('DISCOVERY_UNAVAILABLE', 'Account check requires the desktop UI')
+  }
   async start(input: Parameters<DiscoveryLive['start']>[0]) {
     return this.connect('start', [input]) as ReturnType<DiscoveryLive['start']>
   }

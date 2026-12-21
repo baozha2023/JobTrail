@@ -2,7 +2,7 @@ import { useExamsStore } from './exams'
 import { isExamTool } from '../../shared/exam-tools'
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
-import { type DiscoveryRecoveryTarget } from '../../shared/job-discovery'
+import type { DiscoverySearchRecoveryTarget } from '../../shared/job-discovery'
 import type {
   AgentAttachment,
   AgentQueueSnapshot,
@@ -354,7 +354,7 @@ export const useAgentStore = defineStore('agent', () => {
 
   async function queueDiscoveryContinuation(
     id: string,
-    target: DiscoveryRecoveryTarget,
+    target: DiscoverySearchRecoveryTarget,
   ): Promise<void> {
     const jobId = crypto.randomUUID()
     try {
@@ -362,7 +362,7 @@ export const useAgentStore = defineStore('agent', () => {
         id,
         {
           platform: target.platform,
-          ...(target.runId ? { runId: target.runId } : {}),
+          runId: target.runId,
         },
         jobId,
       )

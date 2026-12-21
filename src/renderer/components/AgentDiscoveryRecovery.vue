@@ -1,45 +1,36 @@
 <script setup lang="ts">
-import { NAlert, NButton, NCard } from 'naive-ui'
+import { NButton, NCard } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import type { AgentMessage } from '../../shared/types'
-import { platformNames, type DiscoveryRecoveryTarget } from '../../shared/job-discovery'
-import { useAgentDiscoveryRecovery } from '../composables/useAgentDiscoveryRecovery'
-import DiscoveryLoginDialog from './DiscoveryLoginDialog.vue'
-const props = defineProps<{
-  messages: AgentMessage[]
-  conversationId: string | null
-  enabled: boolean
+import { platformNames, type SourceVerificationState } from '../../shared/job-discovery'
+import type { AgentDiscoveryRecoveryCard } from '../composables/useAgentDiscoveryRecovery'
+
+defineProps<{
+  cards: AgentDiscoveryRecoveryCard[]
+  loginOpen: boolean
+  verificationState: SourceVerificationState | null
+  verificationBusy: boolean
 }>()
-const emit = defineEmits<{ recovered: [target: DiscoveryRecoveryTarget] }>()
-const {
-  cards,
-  error,
-  recovery,
-  accounts,
-  loginPlatform,
-  qrState,
-  qrBusy,
-  qrError,
-  verificationState,
-  verificationBusy,
-  selectedAccount,
-  open,
-  close,
-} = useAgentDiscoveryRecovery(props, (target) => emit('recovered', target))
+const emit = defineEmits<{ open: [card: AgentDiscoveryRecoveryCard] }>()
 const { t } = useI18n()
+const recoveryHints = {
+  search: { login: 'agent.discoveryLoginHint', challenge: 'agent.discoveryVerificationHint' },
+  account: {
+    login: 'agent.discoveryAccountLoginHint',
+    challenge: 'agent.discoveryAccountVerificationHint',
+  },
+} as const
 </script>
 
 <template>
-  <div v-if="cards.length || error" class="agent-discovery-recovery">
-    <n-alert v-if="error" type="error">{{ error }}</n-alert>
+  <div class="agent-discovery-recovery">
     <n-card v-for="card in cards" :key="card.key" size="small" class="agent-discovery-card">
       <strong>{{ platformNames[card.platform] }} · {{ t('discovery.' + card.state) }}</strong>
       <p>
         {{
           t(
-            card.state === 'challenge'
-              ? 'agent.discoveryVerificationHint'
-              : 'agent.discoveryLoginHint',
+            recoveryHints[card.runId ? 'search' : 'account'][
+              card.state === 'challenge' ? 'challenge' : 'login'
+            ],
           )
         }}
       </p>
@@ -47,42 +38,36 @@ const { t } = useI18n()
         type="warning"
         :loading="verificationBusy || verificationState?.phase === 'checking'"
         :disabled="
-          accounts ||
+          loginOpen ||
           (!!verificationState &&
             (verificationState.phase === 'resuming' ||
               verificationState.platform !== card.platform ||
               verificationState.runId !== (card.runId ?? null)))
         "
-        @click="open(card)"
+        @click="emit('open', card)"
       >
         {{ t(card.state === 'challenge' ? 'agent.discoveryVerify' : 'discovery.login') }}
       </n-button>
-      <p v-if="verificationState?.platform === card.platform" role="status">
+      <p
+        v-if="
+          verificationState?.platform === card.platform &&
+          verificationState.runId === (card.runId ?? null) &&
+          verificationState.phase !== 'open'
+        "
+        role="status"
+      >
         {{
           t(
-            'discovery.' +
-              (verificationState.phase === 'resuming'
-                ? 'verificationResuming'
-                : verificationState.phase === 'checking'
-                  ? 'verificationChecking'
-                  : 'verificationHint'),
+            !card.runId
+              ? 'discovery.accountChecking'
+              : verificationState.phase === 'checking'
+                ? 'discovery.verificationChecking'
+                : 'discovery.verificationResuming',
           )
         }}
       </p>
     </n-card>
   </div>
-  <DiscoveryLoginDialog
-    class="agent-discovery-login"
-    :show="accounts"
-    :platform="loginPlatform"
-    :account="selectedAccount"
-    :state="qrState"
-    :busy="qrBusy"
-    :error="qrError"
-    @close="close"
-    @login="recovery.login"
-    @verify="recovery.verifyLogin"
-  />
 </template>
 
 <style scoped>

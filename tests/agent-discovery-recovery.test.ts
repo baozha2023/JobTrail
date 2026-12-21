@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { NButton, NModal } from 'naive-ui'
-import AgentDiscoveryRecovery from '../src/renderer/components/AgentDiscoveryRecovery.vue'
+import { NModal } from 'naive-ui'
+import { createPinia } from 'pinia'
 import DiscoveryLoginDialog from '../src/renderer/components/DiscoveryLoginDialog.vue'
 import { i18n } from '../src/renderer/i18n'
+import { useAgentStore } from '../src/renderer/stores/agent'
+import AgentView from '../src/renderer/views/AgentView.vue'
 import type { AgentMessage } from '../src/shared/types'
-import type {
-  PlatformStatus,
-  QrLoginState,
-  SearchRun,
-  SourceState,
+import {
+  needsHumanAction,
+  type PlatformStatus,
+  type QrLoginState,
+  type SearchRun,
+  type SourceState,
 } from '../src/shared/job-discovery'
 
 let wrapper: VueWrapper | undefined
@@ -94,7 +97,7 @@ async function fixture(state: SourceState = 'challenge', messages?: AgentMessage
   const run = search(state)
   const account: PlatformStatus = {
     platform: 'boss',
-    state: state === 'challenge' ? 'challenge' : 'authenticated',
+    state: needsHumanAction(state) ? state : 'authenticated',
     checkedAt: 1,
     generation: 1,
     evidence: 'synthetic',
@@ -112,20 +115,55 @@ async function fixture(state: SourceState = 'challenge', messages?: AgentMessage
     region: vi.fn(async () => {}),
     detail: vi.fn(),
   }
-  Object.defineProperty(window, 'zhijiApi', { configurable: true, value: { discovery: api } })
-  wrapper = mount(AgentDiscoveryRecovery, {
-    props: {
-      conversationId: 'chat',
-      enabled: true,
-      messages: messages ?? [tool('get_job_search', { runId: run.id }, { item: run })],
+  const notifyDiscovery = vi.fn().mockResolvedValue(undefined)
+  const pinia = createPinia()
+  const chat = { id: 'chat', title: '岗位搜索', createdAt: 1, updatedAt: 1 }
+  Object.defineProperty(window, 'zhijiApi', {
+    configurable: true,
+    value: {
+      discovery: api,
+      data: { onExternalChange: () => () => {} },
+      exams: { onChanged: () => () => {} },
+      agent: {
+        onEvent: () => () => {},
+        list: async () => [chat],
+        history: async (id: string) => ({
+          messages:
+            id === chat.id
+              ? (messages ?? [tool('get_job_search', { runId: run.id }, { item: run })])
+              : [],
+          pending: null,
+          running: false,
+          usage: {
+            inputTokens: null,
+            outputTokens: null,
+            cacheReadTokens: null,
+            contextTokens: null,
+            contextEstimated: true,
+            contextWindowTokens: 256000,
+          },
+        }),
+        notifyDiscovery,
+      },
     },
-    global: { plugins: [i18n], stubs: { Teleport: true } },
+  })
+  wrapper = mount(AgentView, {
+    props: {
+      mcpEnabled: true,
+      multimodal: false,
+      resumes: [],
+      opportunities: [],
+      companies: [],
+      industries: [],
+      dark: false,
+    },
+    global: { plugins: [i18n, pinia], stubs: { Teleport: true } },
   })
   await flushPromises()
-  return { api, run, account }
+  return { api, run, account, notifyDiscovery, store: useAgentStore(pinia) }
 }
 const clickCard = async () => {
-  wrapper!.find('.agent-discovery-card').findComponent(NButton).vm.$emit('click')
+  await wrapper!.get('.agent-discovery-card button').trigger('click')
   await flushPromises()
 }
 const tick = async () => {
@@ -133,13 +171,38 @@ const tick = async () => {
   await flushPromises()
 }
 
-it('deduplicates search cards, keeps them outside tool details and notifies only after Main recovery ends', async () => {
+it('keeps a deduplicated recovery card after its tool group and appends new replies below it', async () => {
   const run = search('challenge')
   const f = await fixture('challenge', [
     tool('start_job_search', {}, { item: run }),
     tool('get_job_search', { runId: run.id }, { item: run }, 'later'),
+    { id: 'reply', role: 'assistant', text: '请完成验证', attachments: [] },
   ])
-  expect(wrapper!.findAll('.agent-discovery-card')).toHaveLength(1)
+  const pane = wrapper!.get('.agent-messages')
+  const cardGroup = pane.get('.agent-discovery-recovery').element
+  expect(pane.findAll('.agent-discovery-card')).toHaveLength(1)
+  expect(cardGroup.previousElementSibling).toBe(pane.get('.agent-tool-group').element)
+  expect(cardGroup.nextElementSibling).toBe(pane.get('.agent-message.assistant').element)
+  expect(pane.get('.agent-tool-group-toggle').attributes('aria-expanded')).toBe('false')
+  expect(pane.find('.agent-tool-row').exists()).toBe(false)
+
+  Object.defineProperty(pane.element, 'scrollHeight', { configurable: true, value: 1000 })
+  f.store.session('chat').messages.push(
+    {
+      id: 'follow-up',
+      role: 'user',
+      parts: [{ kind: 'text', text: '先告诉我其他平台的结果' }],
+      attachments: [],
+    },
+    tool('get_job_search', { runId: run.id }, { item: run }, 'follow-up-tool'),
+    { id: 'follow-up-reply', role: 'assistant', text: '这里是其他平台的结果', attachments: [] },
+  )
+  await flushPromises()
+  expect(pane.findAll('.agent-discovery-card')).toHaveLength(1)
+  expect(pane.get('.agent-discovery-recovery').element).toBe(cardGroup)
+  expect(pane.element.lastElementChild?.textContent?.trim()).toBe('这里是其他平台的结果')
+  expect(pane.element.scrollTop).toBe(1000)
+
   f.api.verification.mockImplementation(async (input) =>
     (input as { action: string }).action === 'open'
       ? { runId: run.id, platform: 'boss', phase: 'open' }
@@ -153,16 +216,18 @@ it('deduplicates search cards, keeps them outside tool details and notifies only
   })
   expect(f.api.qrLogin).not.toHaveBeenCalled()
   await tick()
-  expect(wrapper!.emitted('recovered')).toBeUndefined()
+  expect(f.notifyDiscovery).not.toHaveBeenCalled()
   expect(wrapper!.find('.agent-discovery-card').exists()).toBe(true)
   f.api.run.mockResolvedValue(search('completed'))
   await tick()
   expect(wrapper!.find('.agent-discovery-card').exists()).toBe(false)
-  expect(wrapper!.emitted('recovered')).toEqual([
-    [expect.objectContaining({ runId: run.id, platform: 'boss' })],
-  ])
+  expect(f.notifyDiscovery).toHaveBeenCalledWith(
+    'chat',
+    { runId: run.id, platform: 'boss' },
+    expect.any(String),
+  )
   await tick()
-  expect(wrapper!.emitted('recovered')).toHaveLength(1)
+  expect(f.notifyDiscovery).toHaveBeenCalledTimes(1)
 })
 
 it.each(['login_required', 'session_expired'] as const)(
@@ -170,7 +235,9 @@ it.each(['login_required', 'session_expired'] as const)(
   async (state) => {
     const f = await fixture(state)
     await clickCard()
-    expect(wrapper!.findComponent(NModal).props('show')).toBe(true)
+    expect(wrapper!.findComponent(DiscoveryLoginDialog).findComponent(NModal).props('show')).toBe(
+      true,
+    )
     expect(f.api.qrLogin).toHaveBeenCalledWith({ action: 'start', platform: 'boss' })
     f.api.qrLogin.mockResolvedValue({ ...waiting, state: 'authenticated', image: null })
     f.api.verification.mockImplementation(async (input) =>
@@ -179,17 +246,19 @@ it.each(['login_required', 'session_expired'] as const)(
         : null,
     )
     await tick()
-    expect(wrapper!.findComponent(NModal).props('show')).toBe(false)
+    expect(wrapper!.findComponent(DiscoveryLoginDialog).findComponent(NModal).props('show')).toBe(
+      false,
+    )
     expect(f.api.verification).toHaveBeenCalledWith({
       action: 'recheck',
       runId: f.run.id,
       platform: 'boss',
       attemptId: waiting.attemptId,
     })
-    expect(wrapper!.emitted('recovered')).toBeUndefined()
+    expect(f.notifyDiscovery).not.toHaveBeenCalled()
     f.api.run.mockResolvedValue(search('completed'))
     await tick()
-    expect(wrapper!.emitted('recovered')).toHaveLength(1)
+    expect(f.notifyDiscovery).toHaveBeenCalledTimes(1)
   },
 )
 
@@ -205,7 +274,7 @@ it.each(['header', 'footer'] as const)(
     await flushPromises()
     f.api.qrLogin.mockResolvedValue({ ...waiting, state: 'authenticated' })
     await tick()
-    expect(wrapper!.emitted('recovered')).toBeUndefined()
+    expect(f.notifyDiscovery).not.toHaveBeenCalled()
     expect(
       f.api.verification.mock.calls.some(
         ([input]) => (input as { action: string }).action === 'recheck',
@@ -228,7 +297,9 @@ it.each(['verify', 'retry'] as const)(
     )
     wrapper!.findComponent(DiscoveryLoginDialog).vm.$emit('verify', action)
     await flushPromises()
-    expect(wrapper!.findComponent(NModal).props('show')).toBe(false)
+    expect(wrapper!.findComponent(DiscoveryLoginDialog).findComponent(NModal).props('show')).toBe(
+      false,
+    )
     expect(f.api.verification).toHaveBeenCalledWith({
       action: 'recheck',
       runId: f.run.id,
@@ -237,16 +308,22 @@ it.each(['verify', 'retry'] as const)(
     })
     f.api.run.mockResolvedValue(search('completed'))
     await tick()
-    expect(wrapper!.emitted('recovered')).toHaveLength(1)
+    expect(f.notifyDiscovery).toHaveBeenCalledTimes(1)
   },
 )
 
 it('detects a later challenge after start returned running, without starting another search', async () => {
-  const f = await fixture('running', [tool('start_job_search', {}, { item: search('running') })])
+  const f = await fixture('running', [
+    tool('start_job_search', {}, { item: search('running') }),
+    { id: 'reply', role: 'assistant', text: '搜索正在进行', attachments: [] },
+  ])
   expect(wrapper!.find('.agent-discovery-card').exists()).toBe(false)
   f.api.run.mockResolvedValue(search('challenge'))
   await tick()
   expect(wrapper!.find('.agent-discovery-card').text()).toContain('需要网站验证')
+  expect(wrapper!.get('.agent-discovery-recovery').element.nextElementSibling).toBe(
+    wrapper!.get('.agent-message.assistant').element,
+  )
   expect(
     f.api.verification.mock.calls.every(
       ([input]) => (input as { action: string }).action === 'get',
@@ -270,22 +347,76 @@ it('ignores late responses after switching chats and releases the owned verifica
       }),
   )
   await vi.advanceTimersByTimeAsync(1700)
-  await wrapper!.setProps({ conversationId: 'other', messages: [] })
+  await f.store.select('other')
   resolve(search('completed'))
   await flushPromises()
   expect(wrapper!.find('.agent-discovery-card').exists()).toBe(false)
-  expect(wrapper!.emitted('recovered')).toBeUndefined()
+  expect(f.notifyDiscovery).not.toHaveBeenCalled()
   expect(f.api.verification).toHaveBeenCalledWith({ action: 'close' })
 })
 
-it('uses the desktop-only account window for a status challenge without a search', async () => {
-  const f = await fixture('challenge', [tool('get_job_platform_status', {}, { items: [] })])
+it('uses the desktop-only account window without notifying the agent for an account challenge', async () => {
+  const f = await fixture('challenge', [
+    tool(
+      'get_job_platform_status',
+      { platforms: ['boss'] },
+      { items: [{ platform: 'boss', state: 'challenge', action: 'verify' }] },
+    ),
+  ])
+  f.api.verification.mockResolvedValueOnce({ platform: 'boss', runId: null, phase: 'checking' })
   await clickCard()
   expect(f.api.verification).toHaveBeenCalledWith({ action: 'account', platform: 'boss' })
-  expect(wrapper!.emitted('recovered')).toBeUndefined()
+  const card = wrapper!.get('.agent-discovery-card')
+  expect(card.text()).toContain('正在检查登录状态')
+  expect(card.text()).not.toContain('原搜索')
+  expect(f.notifyDiscovery).not.toHaveBeenCalled()
   f.account.state = 'authenticated'
   await tick()
-  expect(wrapper!.emitted('recovered')).toHaveLength(1)
+  expect(f.notifyDiscovery).not.toHaveBeenCalled()
+  expect(wrapper!.find('.agent-discovery-card').exists()).toBe(false)
+})
+
+it('closes account-only QR and leaves old searches from the history list alone', async () => {
+  const f = await fixture('session_expired', [
+    tool(
+      'get_job_platform_status',
+      {},
+      { items: [{ platform: 'boss', state: 'session_expired', action: 'login' }] },
+    ),
+    tool(
+      'list_job_search_history',
+      {},
+      { items: [search('session_expired')], total: 1 },
+      'history',
+    ),
+  ])
+  await clickCard()
+  expect(f.api.qrLogin).toHaveBeenCalledWith({ action: 'start', platform: 'boss' })
+  const dialog = wrapper!.get('.discovery-qr-panel')
+  expect(dialog.text()).toContain('更新账号状态')
+  expect(dialog.text()).not.toContain('原搜索')
+  f.api.qrLogin.mockResolvedValue({ ...waiting, state: 'authenticated', image: null })
+  f.account.state = 'authenticated'
+  await tick()
+  expect(wrapper!.findComponent(DiscoveryLoginDialog).findComponent(NModal).props('show')).toBe(
+    false,
+  )
+  expect(wrapper!.find('.agent-discovery-card').exists()).toBe(false)
+  expect(f.api.run).not.toHaveBeenCalled()
+  expect(f.notifyDiscovery).not.toHaveBeenCalled()
+})
+
+it('keeps archived replies readable when the linked task was deleted', async () => {
+  const f = await fixture('challenge', [
+    tool('start_job_search', {}, { item: search('challenge') }),
+    { id: 'reply', role: 'assistant', text: '原任务已返回部分结果', attachments: [] },
+  ])
+  expect(wrapper!.find('.agent-discovery-card').exists()).toBe(true)
+  f.api.run.mockRejectedValue({ code: 'NOT_FOUND' })
+  await tick()
+  expect(wrapper!.find('.agent-discovery-card').exists()).toBe(false)
+  expect(wrapper!.get('.agent-message.assistant').text()).toContain('原任务已返回部分结果')
+  expect(f.notifyDiscovery).not.toHaveBeenCalled()
 })
 
 it.each(['cancelled', 'interrupted'] as const)(
@@ -295,7 +426,7 @@ it.each(['cancelled', 'interrupted'] as const)(
     await clickCard()
     f.api.run.mockResolvedValue({ ...search('completed'), state })
     await tick()
-    expect(wrapper!.emitted('recovered')).toBeUndefined()
+    expect(f.notifyDiscovery).not.toHaveBeenCalled()
     expect(wrapper!.find('.agent-discovery-card').exists()).toBe(false)
   },
 )
@@ -306,7 +437,7 @@ it('localizes cards and never checks discovery while MCP is disabled', async () 
   await flushPromises()
   expect(wrapper!.find('.agent-discovery-card').text()).toContain('Website verification required')
   const statusReads = f.api.status.mock.calls.length
-  await wrapper!.setProps({ enabled: false })
+  await wrapper!.setProps({ mcpEnabled: false })
   const reads = f.api.run.mock.calls.length
   await tick()
   expect(wrapper!.find('.agent-discovery-card').exists()).toBe(false)
@@ -324,9 +455,34 @@ it('recovers a failed detail through its original run and ignores unrelated malf
   ])
   expect(wrapper!.find('.agent-discovery-card').exists()).toBe(true)
   expect(f.api.detail).not.toHaveBeenCalled()
-  await wrapper!.setProps({
-    conversationId: 'other',
-    messages: [tool('read_web_page', {}, { item: search('challenge') })],
-  })
+  await f.store.select('other')
+  f.store.session('other').messages = [tool('read_web_page', {}, { item: search('challenge') })]
+  await flushPromises()
   expect(wrapper!.find('.agent-discovery-card').exists()).toBe(false)
+})
+
+it.each([{ items: [] }, { items: [{ platform: 'nowcoder', state: 'authenticated' }] }])(
+  'limits account recovery to the returned platforms, case %#',
+  async ({ items }) => {
+    const f = await fixture('session_expired', [tool('get_job_platform_status', {}, { items })])
+    expect(wrapper!.find('.agent-discovery-card').exists()).toBe(false)
+    expect(f.notifyDiscovery).not.toHaveBeenCalled()
+  },
+)
+
+it('resolves compact start results by id alone, ignoring job identifiers and unlinked history', async () => {
+  const { id } = search('challenge')
+  const f = await fixture('challenge', [
+    tool('start_job_search', {}, { item: { id } }),
+    tool(
+      'get_discovered_job',
+      { runId: id },
+      { item: { id: '99999999-9999-4999-8999-999999999999', platform: 'boss' } },
+      'detail',
+    ),
+  ])
+  expect(f.api.run).toHaveBeenCalledWith(id)
+  expect(f.api.run).toHaveBeenCalledTimes(1)
+  expect(wrapper!.findAll('.agent-discovery-card')).toHaveLength(1)
+  expect(f.notifyDiscovery).not.toHaveBeenCalled()
 })

@@ -24,7 +24,7 @@ import { AgentArchive } from './archive'
 import { AgentMcpClient } from './mcp-client'
 import { prepareUserMessage } from './message'
 import { toolDisplayArgs } from './tool-display'
-import { discoveryRecoveryTargetSchema, platformNames } from '../../shared/job-discovery'
+import { discoverySearchRecoveryTargetSchema, platformNames } from '../../shared/job-discovery'
 import type { AgentRuntimeInfo } from './runtime'
 
 type SqliteDatabase = InstanceType<typeof Database>
@@ -337,38 +337,26 @@ export class AgentService {
     this.prepareInput(id, parts, attachmentIds)
   }
 
-  async discoveryContinuation(input: unknown): Promise<AgentDraftPart[]> {
-    const target = discoveryRecoveryTargetSchema.parse(input)
+  async discoveryContinuation(conversationId: string, input: unknown): Promise<AgentDraftPart[]> {
+    const target = discoverySearchRecoveryTargetSchema.parse(input)
     if (!this.config.reload().mcp.enabled)
       throw new AppServiceError('VALIDATION_ERROR', 'MCP 连接已关闭')
-    if (target.runId) {
-      const run = await this.services.discovery.run(target.runId)
-      const source = run.sources.find((item) => item.platform === target.platform)
-      if (
-        run.state === 'cancelled' ||
-        run.state === 'interrupted' ||
-        !source ||
-        !['completed', 'partial'].includes(source.state)
-      )
-        throw new AppServiceError('VALIDATION_ERROR', '原搜索尚未完成复核')
-    } else {
-      const statuses = await this.services.discovery.status()
-      if (
-        !statuses.some(
-          (item) => item.platform === target.platform && item.state === 'authenticated',
-        )
-      )
-        throw new AppServiceError('VALIDATION_ERROR', '账号尚未通过验证')
-    }
+    this.ensure(conversationId)
+    if (!this.archive.hasDiscoveryRun(conversationId, target.runId))
+      throw new AppServiceError('VALIDATION_ERROR', '搜索任务未关联此对话')
+    const run = await this.services.discovery.run(target.runId)
+    const source = run.sources.find((item) => item.platform === target.platform)
+    if (
+      run.state === 'cancelled' ||
+      run.state === 'interrupted' ||
+      (source?.state !== 'completed' && source?.state !== 'partial')
+    )
+      throw new AppServiceError('VALIDATION_ERROR', '原搜索尚未完成复核')
     const platform = platformNames[target.platform]
     const english = this.config.get().locale === 'en-US'
-    const text = target.runId
-      ? english
-        ? `${platform} verification has completed and recovery of search ${target.runId} has finished. Read that original search's latest status and jobs, then continue my task. Keep its query; do not create a duplicate search.`
-        : `${platform} 的人工处理已通过职迹复核，原搜索任务 ${target.runId} 的恢复轮次已结束。请读取该任务最新状态及已有岗位，继续完成我的原任务；保留原搜索条件，不重复新建搜索。`
-      : english
-        ? `${platform} login or account verification has completed. Read the latest platform status and continue my original task, reusing the original search when applicable.`
-        : `${platform} 的官方登录或账号验证已完成。请重新读取平台状态，继续完成我的原任务；需要恢复已有搜索时沿用原任务，不重复新建搜索。`
+    const text = english
+      ? `${platform} verification has completed and recovery of search ${target.runId} has finished. Use only that search's latest status and saved jobs to continue answering my original request.`
+      : `${platform} 的人工处理已通过职迹复核，原搜索任务 ${target.runId} 的恢复轮次已结束。请仅根据该任务的最新状态和已有岗位继续回答原问题。`
     return [{ kind: 'text', text }]
   }
 
@@ -570,13 +558,9 @@ export class AgentService {
         const [mode, chunk] = item as [string, unknown]
         if (mode === 'messages') {
           const [token, metadata] = chunk as [BaseMessage, { langgraph_node?: string }]
-          if (
-            metadata.langgraph_node === 'agent' &&
-            typeof token.content === 'string' &&
-            token.content
-          ) {
-            this.emit({ conversationId: id, kind: 'token', text: token.content })
-            partialText += token.content
+          if (metadata.langgraph_node === 'agent' && token.text) {
+            this.emit({ conversationId: id, kind: 'token', text: token.text })
+            partialText += token.text
           }
           if (metadata.langgraph_node === 'tools' && token instanceof ToolMessage) finishTool(token)
         } else if (mode === 'updates' && chunk && typeof chunk === 'object') {

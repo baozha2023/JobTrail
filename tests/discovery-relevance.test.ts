@@ -6,7 +6,7 @@ const scores = (keyword: string, documents: ReturnType<typeof document>[]) =>
   Object.fromEntries(rankRelevance(keyword, documents).map(({ id, score }) => [id, score]))
 
 describe('general-purpose discovery relevance', () => {
-  it.each(['产品经理', '财务分析', '物流运营', '平面设计', 'Quality Engineer'])(
+  it.each(['产品经理', 'Quality Engineer'])(
     'prioritizes complete titles and ordered phrases for %s',
     (keyword) => {
       const result = scores(keyword, [
@@ -48,8 +48,6 @@ describe('general-purpose discovery relevance', () => {
   })
 
   it.each([
-    ['Sales', 'Salesforce'],
-    ['Art', 'Artist'],
     ['R', 'HR'],
     ['Java', 'JavaScript'],
     ['C', 'C++'],

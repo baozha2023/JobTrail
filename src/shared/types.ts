@@ -563,7 +563,7 @@ export interface ZhijiApi {
     submission(id: string, jobId: string): Promise<AgentJobReceipt | null>
     notifyDiscovery(
       id: string,
-      target: import('./job-discovery').DiscoveryRecoveryTarget,
+      target: import('./job-discovery').DiscoverySearchRecoveryTarget,
       jobId: string,
     ): Promise<AgentJobReceipt>
     saveSettings(ai: AppConfig['ai']): Promise<AppConfig>

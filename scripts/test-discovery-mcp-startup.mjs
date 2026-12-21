@@ -67,7 +67,15 @@ try {
     )
     clients.push(client)
   }
-  await call(clients[0], 'list_job_search_history', { page: 1 })
+  const history = await call(clients[0], 'list_job_search_history', { page: 1 })
+  assert.deepEqual(history, { items: [], total: 0, page: 1, pageSize: 20, hasMore: false })
+  const status = await call(clients[0], 'get_job_platform_status', {
+    platforms: ['wuyou'],
+    city: '北京',
+  })
+  assert.equal(status.items.length, 1)
+  assert.equal(status.items[0].citySupported, true)
+  assert.ok(!('capabilities' in status.items[0]))
   assert.equal(fs.existsSync(descriptor), existing, 'Local history must not start the desktop')
   const request = {
     requestId: crypto.randomUUID(),
@@ -76,6 +84,15 @@ try {
   }
   const results = await Promise.all(clients.map((c) => call(c, 'start_job_search', request)))
   assert.equal(results[0].item.id, results[1].item.id, 'Concurrent retries must share a run')
+  const runId = results[0].item.id
+  assert.ok(results.every(({ item }) => !('requestId' in item) && !('cursor' in item.sources[0])))
+  const latest = await call(clients[1], 'list_job_search_history')
+  assert.equal(latest.items[0].id, runId)
+  assert.deepEqual(Object.keys(latest.items[0].sources[0]).sort(), ['count', 'platform', 'state'])
+  const progress = await call(clients[1], 'get_job_search', { runId, includePreview: true })
+  assert.equal(progress.preview.pageSize, 10)
+  assert.equal(progress.preview.page, 1)
+  assert.ok(!('wait' in progress))
   const owner = JSON.parse(fs.readFileSync(descriptor, 'utf8'))
   const visibility = execFileSync(
     'powershell.exe',

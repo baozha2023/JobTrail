@@ -8,8 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { AgentInputQueue } from './input-queue'
 import {
-  discoveryRecoveryTargetSchema,
-  type DiscoveryRecoveryTarget,
+  discoverySearchRecoveryTargetSchema,
+  type DiscoverySearchRecoveryTarget,
 } from '../../shared/job-discovery'
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import type {
@@ -44,7 +44,7 @@ type JobOperation = 'send' | 'compact' | 'resume'
 interface Job {
   origin: 'internal' | 'external'
   editing: boolean
-  notification?: DiscoveryRecoveryTarget
+  notification?: DiscoverySearchRecoveryTarget
   errorCode?: AgentEventErrorCode
   recoveryFailed?: boolean
   context: DiagnosticContext
@@ -347,21 +347,16 @@ export class AgentCoordinator {
     })
   }
 
-  notifyDiscovery(
-    id: string,
-    target: DiscoveryRecoveryTarget,
-    jobId: string,
-  ): Promise<AgentJobReceipt> {
-    const parsed = discoveryRecoveryTargetSchema.safeParse(target)
+  notifyDiscovery(id: string, input: unknown, jobId: string): Promise<AgentJobReceipt> {
+    const parsed = discoverySearchRecoveryTargetSchema.safeParse(input)
     if (!parsed.success)
       return Promise.reject(new AppServiceError('VALIDATION_ERROR', '验证通知格式无效'))
-    target = parsed.data
     return this.accept(
       id,
       jobId,
       'send',
       async () => undefined,
-      { notification: target },
+      { notification: parsed.data },
       'internal',
     )
   }
@@ -394,7 +389,7 @@ export class AgentCoordinator {
       if (this.closing || this.suspended)
         throw new AppServiceError('VALIDATION_ERROR', '智能体暂不可用')
       if (payload.notification) {
-        payload.parts = await this.agent.discoveryContinuation(payload.notification)
+        payload.parts = await this.agent.discoveryContinuation(conversationId, payload.notification)
         await this.agent.validateSend(conversationId, payload.parts, [])
       }
       const queue = this.input(conversationId)
@@ -670,7 +665,8 @@ export class AgentCoordinator {
 
   private async startJob(job: Job, slot: WorkerSlot): Promise<void> {
     try {
-      if (job.notification) job.parts = await this.agent.discoveryContinuation(job.notification)
+      if (job.notification)
+        job.parts = await this.agent.discoveryContinuation(job.conversationId, job.notification)
       if (job.operation === 'send')
         await this.agent.validateSend(job.conversationId, job.parts ?? [], job.attachmentIds ?? [])
       if (job.operation === 'compact') await this.agent.validateCompact(job.conversationId)

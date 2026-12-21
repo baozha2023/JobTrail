@@ -39,7 +39,7 @@ function requestContext(
       schema: tool.schema ? toJsonSchema(tool.schema) : undefined,
     }
   })
-  const key = hash([1, ai.baseUrl, ai.modelId, contextMessage(system), definitions])
+  const key = hash([2, ai.baseUrl, ai.modelId, contextMessage(system), definitions])
   return { key, definitions }
 }
 
@@ -96,6 +96,14 @@ export function createContextBaseline(
     inputTokens,
     estimated: false,
   }
+}
+
+export async function confirmInputTokens(
+  estimate: number,
+  threshold: number,
+  count: () => Promise<number>,
+): Promise<number | null> {
+  return estimate >= threshold * 0.9 ? count() : null
 }
 
 export function createCompactedContextBaseline(

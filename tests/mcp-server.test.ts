@@ -16,6 +16,9 @@ import { AppServiceError } from '../src/main/services/errors'
 import { chromium } from 'playwright'
 import { featureErrors } from '../src/shared/feature-errors'
 import { randomUUID } from 'node:crypto'
+import Database from 'better-sqlite3'
+import { preparePersistenceUpgrade } from '../src/main/persistence-migrations'
+import { copyV9Database } from './helpers/database-v9'
 import { nowcoderResponse } from '../src/main/discovery/adapters/nowcoder/parsing'
 
 describe('JobTrail MCP server', () => {
@@ -184,6 +187,198 @@ describe('JobTrail MCP server', () => {
   )
 
   it.each([false, true])(
+    'shares compact discovery progress, one preview and stable history over modern=%s MCP',
+    async (modern) => {
+      const discovery = container!.services.discovery
+      const repo = discovery.repository
+      const client = await connect(modern)
+      const names = (await client.listTools()).tools.map((t) => t.name)
+      expect(
+        names.filter((name) => /job_search|job_platform|discovered_job/.test(name)).sort(),
+      ).toEqual([
+        'cancel_job_search',
+        'continue_job_search',
+        'get_discovered_job',
+        'get_job_platform_status',
+        'get_job_search',
+        'list_discovered_jobs',
+        'list_job_search_history',
+        'save_discovered_job',
+        'start_job_search',
+      ])
+      const current = await discovery.status()
+      const boss = current.find((s) => s.platform === 'boss')!
+      const status = vi
+        .spyOn(discovery, 'status')
+        .mockResolvedValue([
+          { ...boss, state: 'challenge', checkedAt: 123, evidence: 'private-evidence' },
+          ...current.filter((s) => s.platform !== 'boss'),
+        ])
+      expect(
+        await call(client, 'get_job_platform_status', {
+          check: true,
+          platforms: ['boss'],
+          city: '北京',
+        }),
+      ).toEqual({
+        items: [
+          {
+            platform: 'boss',
+            name: 'BOSS 直聘',
+            state: 'challenge',
+            checkedAt: 123,
+            citySupported: true,
+            action: 'verify',
+          },
+        ],
+      })
+      expect(status).toHaveBeenCalledWith(true)
+      expect(
+        await call(client, 'get_job_platform_status', { platforms: ['boss'], city: '未收录城市' }),
+      ).toMatchObject({ items: [{ citySupported: false }] })
+      expect(await call(client, 'get_job_platform_status', { platforms: ['boss'] })).toMatchObject({
+        items: [{ citySupported: null }],
+      })
+      expect(status).toHaveBeenLastCalledWith(false)
+
+      const query = {
+        keyword: 'Java',
+        city: '北京',
+        platforms: ['boss' as const, 'nowcoder' as const],
+      }
+      const { id: runId, sources } = repo.create(query, randomUUID())
+      for (let i = 0; i < 11; i++)
+        repo.observe(
+          {
+            platform: 'boss',
+            externalId: 'sample' + i,
+            url: 'https://www.zhipin.com/job_detail/sample' + i + '.html',
+            title: 'Java ' + i,
+            company: '测试公司',
+            city: '北京',
+            salary: '15-20K',
+            experience: '3年',
+            education: '本科',
+            recruitment: '社招',
+            employment: '全职',
+            jd: 'private-list-jd',
+            detailRead: true,
+          },
+          runId,
+        )
+      repo.state(runId, 'partial')
+      repo.source(runId, {
+        ...sources.find((s) => s.platform === 'boss')!,
+        state: 'partial',
+        count: 11,
+        cursor: 'private-cursor',
+        remote: { keyword: 'Java', city: '北京', cityCode: 'internal' },
+        message: 'cached_results',
+      })
+      repo.source(runId, {
+        ...sources.find((s) => s.platform === 'nowcoder')!,
+        state: 'session_expired',
+        message: 'private-message',
+      })
+      const list = vi.spyOn(discovery, 'list')
+      const progress = await call(client, 'get_job_search', { runId })
+      expect(progress).toEqual({
+        item: {
+          id: runId,
+          query,
+          state: 'partial',
+          sources: expect.arrayContaining([
+            {
+              platform: 'boss',
+              state: 'partial',
+              count: 11,
+              actualCity: '北京',
+              action: null,
+              reason: 'cached_results',
+            },
+            {
+              platform: 'nowcoder',
+              state: 'session_expired',
+              count: 0,
+              actualCity: null,
+              action: 'login',
+              reason: null,
+            },
+          ]),
+        },
+      })
+      expect(list).not.toHaveBeenCalled()
+      const result = await client.callTool({
+        name: 'get_job_search',
+        arguments: { runId, includePreview: true },
+      })
+      expect(result.content).toEqual([
+        { type: 'text', text: JSON.stringify(result.structuredContent) },
+      ])
+      expect(JSON.stringify(result.content)).not.toMatch(
+        /private-|externalId|provenance|missing|cityCode/,
+      )
+      expect(list).toHaveBeenCalledExactlyOnceWith({
+        runId,
+        page: 1,
+        pageSize: 10,
+        sort: 'relevance',
+      })
+      const { preview } = result.structuredContent as {
+        preview: { viewId: string; items: { id: string }[] }
+      }
+      expect(preview).toMatchObject({ page: 1, pageSize: 10, total: 11, hasMore: true })
+      expect(preview.items).toHaveLength(10)
+      const page = { runId, viewId: preview.viewId, page: 2, pageSize: 10 }
+      const next = await call(client, 'list_discovered_jobs', page)
+      expect(next).toMatchObject({
+        viewId: preview.viewId,
+        page: 2,
+        pageSize: 10,
+        hasMore: false,
+        total: 11,
+        items: [{ title: expect.stringContaining('Java') }],
+      })
+      expect(
+        new Set([...preview.items, ...(next.items as { id: string }[])].map((job) => job.id)).size,
+      ).toBe(11)
+      const other = repo.create({ ...query, keyword: 'Python' }, randomUUID())
+      const wrong = await client.callTool({
+        name: 'list_discovered_jobs',
+        arguments: { ...page, runId: other.id },
+      })
+      expect(wrong.isError).toBe(true)
+      const history = await call(client, 'list_job_search_history')
+      expect(history).toMatchObject({ total: 2, pageSize: 20, page: 1, hasMore: false })
+      expect(JSON.stringify(history)).not.toMatch(/requestId|cursor|updatedAt|actualCity|private-/)
+      expect(await call(client, 'list_job_search_history', { page: 2 })).toEqual({
+        items: [],
+        page: 2,
+        pageSize: 20,
+        hasMore: false,
+        total: 2,
+      })
+      const continued = vi.spyOn(discovery, 'continue').mockResolvedValue(repo.run(runId))
+      expect(await call(client, 'continue_job_search', { runId })).toEqual(progress)
+      expect(continued).toHaveBeenCalledWith(runId)
+      const cancelled = vi
+        .spyOn(discovery, 'cancel')
+        .mockResolvedValue({ ...repo.run(runId), state: 'cancelled' })
+      expect(await call(client, 'cancel_job_search', { runId })).toEqual({
+        item: { ...(progress.item as object), state: 'cancelled' },
+      })
+      expect(cancelled).toHaveBeenCalledWith(runId)
+      list.mockRejectedValueOnce(new AppServiceError('NOT_FOUND', 'Search removed'))
+      const failed = await client.callTool({
+        name: 'get_job_search',
+        arguments: { runId, includePreview: true },
+      })
+      expect(failed.isError).toBe(true)
+      expect(failed.structuredContent).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    },
+  )
+
+  it.each([false, true])(
     'exposes Nowcoder search, history, detail and confirmed saving over modern=%s MCP',
     async (modern) => {
       const discovery = container!.services.discovery,
@@ -224,13 +419,30 @@ describe('JobTrail MCP server', () => {
       expect(status.items).toEqual(
         expect.arrayContaining([expect.objectContaining({ platform: 'nowcoder' })]),
       )
-      await call(client, 'start_job_search', { requestId: randomUUID(), query })
+      const started = await call(client, 'start_job_search', { requestId: randomUUID(), query })
+      expect(started).toEqual(await call(client, 'get_job_search', { runId: run.id }))
+      expect(JSON.stringify(started)).not.toMatch(/requestId|cursor|generation|salaryExcluded/)
       expect(start).toHaveBeenCalledWith(expect.objectContaining({ query }))
       expect((await call(client, 'list_job_search_history', { page: 1 })).items).toEqual(
         expect.arrayContaining([expect.objectContaining({ id: run.id, query })]),
       )
       const list = await call(client, 'list_discovered_jobs', { runId: run.id })
-      const job = (list.items as { id: string; observationId: string }[])[0]
+      const job = (list.items as { id: string; observationId: number }[])[0]
+      expect(Object.keys(job).sort()).toEqual([
+        'city',
+        'company',
+        'detailRead',
+        'education',
+        'experience',
+        'id',
+        'observationId',
+        'platform',
+        'possibleDuplicate',
+        'removedFromCurrentSearch',
+        'salary',
+        'savedOpportunityId',
+        'title',
+      ])
       expect(
         (
           await call(client, 'get_discovered_job', {
@@ -813,47 +1025,58 @@ describe('JobTrail MCP server', () => {
     expect(container!.services.statuses.get(target.id).label).toBe('最终状态')
   })
 
+  async function freshClient(): Promise<Client> {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    handles.push(
+      serveStdio(
+        () =>
+          createJobTrailMcpServer({
+            version: '0.7.0-test',
+            unitOfWork: container!.unitOfWork,
+            services: container!.services,
+            config,
+          }),
+        { transport: serverTransport },
+      ),
+    )
+    const client = new Client(
+      { name: 'agent-test', version: '0.7.0' },
+      {
+        capabilities: { elicitation: {} },
+        inputRequired: { autoFulfill: false },
+        versionNegotiation: { mode: { pin: '2026-07-28' } },
+      },
+    )
+    await client.connect(clientTransport)
+    clients.push(client)
+    return client
+  }
+  function approvalGraph(
+    client: Client,
+    db: InstanceType<typeof Database>,
+    tool: string,
+    args: Record<string, unknown>,
+  ) {
+    return new StateGraph(new StateSchema({ result: z.string().optional() }))
+      .addNode('write', async () => ({
+        result: await callMcpWithConfirmation(
+          client,
+          tool,
+          args,
+          () => config.reload().mcp.requireWriteConfirmation,
+        ),
+      }))
+      .addEdge(START, 'write')
+      .addEdge('write', END)
+      .compile({ checkpointer: new SqliteSaver(db) })
+  }
+
   it('revalidates a pending approval with a fresh MCP server after restart', async () => {
     config.update({ mcp: { enabled: true, requireWriteConfirmation: true } })
-    async function freshClient(): Promise<Client> {
-      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
-      handles.push(
-        serveStdio(
-          () =>
-            createJobTrailMcpServer({
-              version: '0.7.0-test',
-              unitOfWork: container!.unitOfWork,
-              services: container!.services,
-              config,
-            }),
-          { transport: serverTransport },
-        ),
-      )
-      const client = new Client(
-        { name: 'agent-test', version: '0.7.0' },
-        {
-          capabilities: { elicitation: {} },
-          inputRequired: { autoFulfill: false },
-          versionNegotiation: { mode: { pin: '2026-07-28' } },
-        },
-      )
-      await client.connect(clientTransport)
-      clients.push(client)
-      return client
-    }
     const compile = (client: Client) =>
-      new StateGraph(new StateSchema({ result: z.string().optional() }))
-        .addNode('write', async () => ({
-          result: await callMcpWithConfirmation(
-            client,
-            'create_status',
-            { input: { label: '重启后确认' } },
-            () => config.reload().mcp.requireWriteConfirmation,
-          ),
-        }))
-        .addEdge(START, 'write')
-        .addEdge('write', END)
-        .compile({ checkpointer: new SqliteSaver(container!.database.db) })
+      approvalGraph(client, container!.database.db, 'create_status', {
+        input: { label: '重启后确认' },
+      })
     const thread = { configurable: { thread_id: 'restart-approval' } }
     const beforeRestart = compile(await freshClient())
     await beforeRestart.invoke({}, thread)
@@ -868,6 +1091,76 @@ describe('JobTrail MCP server', () => {
     expect(
       container!.services.statuses.list().filter((item) => item.label === '重启后确认'),
     ).toHaveLength(1)
+  })
+
+  it('preserves a pending discovery save through v9 checkpoint upgrade and confirms exactly once', async () => {
+    config.update({ mcp: { enabled: true, requireWriteConfirmation: true } })
+    const { discovery, statuses } = container!.services
+    const repo = discovery.repository
+    const run = repo.create({ keyword: 'Java', city: '北京', platforms: ['boss'] }, randomUUID())
+    repo.observe(
+      {
+        platform: 'boss',
+        externalId: 'pending',
+        url: 'https://www.zhipin.com/job_detail/pending.html',
+        title: 'Java',
+        company: '确认公司',
+        city: '北京',
+        salary: '10-15K',
+        experience: '',
+        education: '',
+        recruitment: '',
+        employment: '',
+        jd: '测试 JD',
+        detailRead: true,
+      },
+      run.id,
+    )
+    const [job] = repo.list({ runId: run.id }).items
+    const args = {
+      jobId: job.id,
+      observationId: job.observationId,
+      statusId: statuses.list()[0].id,
+      newCompanyName: job.company,
+    }
+    const save = vi.spyOn(discovery, 'saveSync')
+    // Keep the MCP server running against its own isolated business data. Only the
+    // interrupted graph's checkpoint store crosses the database version boundary.
+    const file = path.join(root, 'pending-v9.db')
+    const before = copyV9Database(file)
+    const thread = { configurable: { thread_id: randomUUID() } }
+    let fingerprint: string
+    try {
+      const first = approvalGraph(await freshClient(), before, 'save_discovered_job', args)
+      await first.invoke({}, thread)
+      const approval = (await first.getState(thread)).tasks[0].interrupts[0].value as {
+        fingerprint: string
+      }
+      fingerprint = approval.fingerprint
+      expect(save).not.toHaveBeenCalled()
+    } finally {
+      before.close()
+    }
+    preparePersistenceUpgrade(file, config.get())
+    const after = new Database(file)
+    try {
+      const resumed = approvalGraph(await freshClient(), after, 'save_discovered_job', args)
+      const pending = (await resumed.getState(thread)).tasks[0].interrupts[0].value
+      expect(pending).toMatchObject({ fingerprint })
+      const output = await resumed.invoke(
+        new Command({ resume: { approved: true, fingerprint } }),
+        thread,
+      )
+      expect(save).toHaveBeenCalledOnce()
+      expect(repo.saved(job.id)).toEqual(expect.any(Number))
+      expect(JSON.parse(output.result!)).toEqual({
+        opportunityId: repo.saved(job.id),
+        alreadySaved: false,
+      })
+      expect((await resumed.getState(thread)).tasks).toHaveLength(0)
+    } finally {
+      after.close()
+    }
   })
 
   it.each([false, true])(

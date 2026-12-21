@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   searchQuerySchema,
+  jobListSchema,
   browserActionSchema,
   browserRegionSchema,
   qrLoginSchema,
@@ -453,7 +454,7 @@ describe('durable discovery and transactional save', () => {
         rank.mock.calls.some(([sql]) => sql.startsWith('UPDATE discovery_results SET relevance=')),
       ).toBe(false)
       rank.mockRestore()
-      validateDatabaseVersion(c.database.db, 9)
+      validateDatabaseVersion(c.database.db, 10)
     } finally {
       c.database.close()
     }
@@ -512,19 +513,18 @@ describe('durable discovery and transactional save', () => {
         const view = await c.services.discovery.list({ runId: run.id, sort, pageSize: 10 })
         expect(view.items.map((item) => item.externalId)).toEqual(expected.slice(0, 10))
         const tool = MCP_TOOLS.find((tool) => tool.name === 'list_discovered_jobs')!
-        const parsed = tool.inputSchema.parse({
-          runId: run.id,
-          viewId: view.viewId,
-          page: 2,
-          pageSize: 10,
-        })
+        const nextPage = { runId: run.id, viewId: view.viewId, page: 2, pageSize: 10 } as const
+        const parsed = tool.inputSchema.parse(nextPage)
+        const next = await c.services.discovery.list(nextPage)
+        expect(next.items.map((item) => item.externalId)).toEqual(expected.slice(10))
         await expect(
           tool.execute(c.services, parsed as Record<string, unknown>, AbortSignal.timeout(1000)),
         ).resolves.toMatchObject({
           viewId: view.viewId,
           page: 2,
           total: 12,
-          items: expected.slice(10).map((externalId) => ({ externalId })),
+          hasMore: false,
+          items: next.items.map(({ id, observationId, title }) => ({ id, observationId, title })),
         })
         const mcpFirstPage = tool.inputSchema.parse({ runId: run.id, sort, pageSize: 10 })
         await expect(
@@ -533,7 +533,10 @@ describe('durable discovery and transactional save', () => {
             mcpFirstPage as Record<string, unknown>,
             AbortSignal.timeout(1000),
           ),
-        ).resolves.toMatchObject({ items: view.items })
+        ).resolves.toMatchObject({
+          hasMore: true,
+          items: view.items.map(({ id, observationId, title }) => ({ id, observationId, title })),
+        })
       } finally {
         c.database.close()
       }
@@ -560,7 +563,7 @@ describe('durable discovery and transactional save', () => {
       return prepare(sql)
     })
     try {
-      expect(() => validateDatabaseVersion(db, 9)).not.toThrow()
+      expect(() => validateDatabaseVersion(db, 10)).not.toThrow()
       expect(changed).toBe(true)
       expect(repo.sourceCount(run.id, 'boss')).toBe(2)
     } finally {
@@ -630,7 +633,7 @@ describe('durable discovery and transactional save', () => {
         n: 0,
       })
       expect(() => r.source(run.id, run.sources[0])).toThrow('Search run not found')
-      validateDatabaseVersion(c.database.db, 9)
+      validateDatabaseVersion(c.database.db, 10)
     } finally {
       c.database.close()
     }
@@ -668,7 +671,7 @@ describe('durable discovery and transactional save', () => {
       )
       expect(r.list({ runId: second.id }).total).toBe(1)
       expect(r.list({ runId: first.id }).total).toBe(25)
-      validateDatabaseVersion(c.database.db, 9)
+      validateDatabaseVersion(c.database.db, 10)
     } finally {
       c.database.close()
     }
@@ -774,11 +777,36 @@ describe('durable discovery and transactional save', () => {
         r.remove([run.id])
       })
       expect(c.services.opportunities.get(saved.opportunityId).title).toBe('用户改过的岗位')
-      validateDatabaseVersion(c.database.db, 9)
+      validateDatabaseVersion(c.database.db, 10)
       c.services.opportunities.delete(saved.opportunityId)
       expect(r.saved(id)).toBeNull()
-      validateDatabaseVersion(c.database.db, 9)
+      validateDatabaseVersion(c.database.db, 10)
     } finally {
+      c.database.close()
+    }
+  })
+  it('reads history and totals from one snapshot and rejects unsafe page offsets', async () => {
+    const c = fixture()
+    const peer = new Database(c.database.db.name)
+    try {
+      const s = c.services.discovery
+      const repo = s.repository
+      const first = c.unitOfWork.run(() => repo.create(query(), randomUUID()))
+      const readRun = repo.run.bind(repo)
+      const writer = new DiscoveryRepository(peer)
+      vi.spyOn(repo, 'run').mockImplementationOnce((id) => {
+        peer.transaction(() => writer.create(query({ keyword: 'SQL' }), randomUUID())).immediate()
+        return readRun(id)
+      })
+      expect(await s.history(1)).toMatchObject({ total: 1, items: [{ id: first.id }] })
+      expect((await s.history(1)).total).toBe(2)
+      const page = Number.MAX_SAFE_INTEGER
+      await expect(s.history(page)).rejects.toThrow()
+      expect(jobListSchema.safeParse({ runId: first.id, viewId: randomUUID(), page }).success).toBe(
+        false,
+      )
+    } finally {
+      peer.close()
       c.database.close()
     }
   })
@@ -801,7 +829,7 @@ describe('durable discovery and transactional save', () => {
       expect(c.database.db.prepare('SELECT COUNT(*) n FROM discovery_results').get()).toEqual({
         n: 0,
       })
-      validateDatabaseVersion(c.database.db, 9)
+      validateDatabaseVersion(c.database.db, 10)
     } finally {
       c.database.close()
     }
@@ -858,7 +886,7 @@ describe('durable discovery and transactional save', () => {
       expect(r.run(b.id).sources[0].count).toBe(0)
       expect(c.services.opportunities.get(saved.opportunityId)).toEqual(opportunity)
       expect(c.services.companies.get(opportunity.companyId).name).toBe('需要保留的公司')
-      validateDatabaseVersion(db, 9)
+      validateDatabaseVersion(db, 10)
     } finally {
       c.database.close()
     }
@@ -883,7 +911,7 @@ describe('durable discovery and transactional save', () => {
           .prepare('SELECT ordinal FROM discovery_view_items WHERE view_id=? ORDER BY ordinal')
           .all(view.viewId),
       ).toEqual([{ ordinal: 1 }, { ordinal: 3 }])
-      validateDatabaseVersion(db, 9)
+      validateDatabaseVersion(db, 10)
       c.unitOfWork.run(() =>
         r.observe(
           job({ externalId: 'four', url: 'https://www.zhipin.com/job_detail/four.html' }),
@@ -895,7 +923,7 @@ describe('durable discovery and transactional save', () => {
         view.items[2].id,
         jobIdentity('boss', 'https://www.zhipin.com/job_detail/four.html').id,
       ])
-      validateDatabaseVersion(db, 9)
+      validateDatabaseVersion(db, 10)
     } finally {
       c.database.close()
     }
@@ -987,7 +1015,7 @@ describe('current v9 observation integrity', () => {
         c.services.discovery.repository.create(query(), 'stored-query')
         const payload = JSON.stringify(invalid)
         db.prepare('UPDATE discovery_runs SET query=?').run(payload)
-        expect(() => validateDatabaseVersion(db, 9)).toThrow('Invalid persisted discovery query')
+        expect(() => validateDatabaseVersion(db, 10)).toThrow('Invalid persisted discovery query')
         expect(db.prepare('SELECT query FROM discovery_runs').get()).toEqual({ query: payload })
       } finally {
         c.database.close()
@@ -1006,7 +1034,7 @@ describe('current v9 observation integrity', () => {
       db.exec(
         "UPDATE discovery_views SET id='legacy-view'; UPDATE discovery_view_items SET view_id='legacy-view'",
       )
-      expect(() => validateDatabaseVersion(db, 9)).toThrow()
+      expect(() => validateDatabaseVersion(db, 10)).toThrow()
     } finally {
       c.database.close()
     }
@@ -1033,7 +1061,7 @@ describe('current v9 observation integrity', () => {
       })
       expect(r.observe(job({ salary: '100元/天' }), a.id)).toBeNull()
       expect(r.list({ runId: b.id }).total).toBe(1)
-      validateDatabaseVersion(c.database.db, 9)
+      validateDatabaseVersion(c.database.db, 10)
     } finally {
       c.database.close()
     }
@@ -1058,7 +1086,7 @@ describe('current v9 observation integrity', () => {
         salaryMin: 12500,
       })
       expect(r.list({ runId: run.id }).items[0]).toMatchObject({ readAt: 200, salaryMin: 30000 })
-      validateDatabaseVersion(c.database.db, 9)
+      validateDatabaseVersion(c.database.db, 10)
     } finally {
       c.database.close()
     }
@@ -1075,7 +1103,7 @@ describe('current v9 observation integrity', () => {
       const id = jobIdentity('boss', job().url).id
       expect(r.get(id)).toMatchObject({ detailReadAt: 200, readAt: 200 })
       expect(r.get(id, b.id)).toMatchObject({ detailReadAt: null, readAt: 100 })
-      validateDatabaseVersion(c.database.db, 9)
+      validateDatabaseVersion(c.database.db, 10)
     } finally {
       c.database.close()
     }
@@ -1100,7 +1128,7 @@ describe('current v9 observation integrity', () => {
         statusId: c.services.statuses.list()[0].id,
       })
       expect(saved.alreadySaved).toBe(false)
-      validateDatabaseVersion(c.database.db, 9)
+      validateDatabaseVersion(c.database.db, 10)
     } finally {
       c.database.close()
     }
@@ -1124,7 +1152,7 @@ describe('current v9 observation integrity', () => {
       r.remove([b.id])
       expect(db.prepare('SELECT COUNT(*) n FROM discovery_jobs').get()).toEqual({ n: 0 })
       expect(db.prepare('SELECT COUNT(*) n FROM discovery_observations').get()).toEqual({ n: 0 })
-      validateDatabaseVersion(db, 9)
+      validateDatabaseVersion(db, 10)
     } finally {
       c.database.close()
     }
@@ -1151,7 +1179,7 @@ describe('current v9 observation integrity', () => {
           ).payload,
         ),
       ).toBe(MAX_OBSERVATION_BYTES)
-      validateDatabaseVersion(db, 9)
+      validateDatabaseVersion(db, 10)
       expect(() => r.observe(job({ jd: jd + '中' }), run.id, 101)).toThrow('Oversized')
       const old = db.prepare('SELECT payload FROM discovery_observations WHERE id=?').get(id) as {
         payload: string
@@ -1182,12 +1210,12 @@ describe('current v9 observation integrity', () => {
       expect(() => db.exec('UPDATE discovery_view_items SET ordinal=1.5')).toThrow()
       expect(() => db.exec('UPDATE discovery_view_items SET observation_id=0')).toThrow()
       db.exec("UPDATE discovery_jobs SET identity='wrong'")
-      expect(() => validateDatabaseVersion(db, 9)).toThrow('identity')
+      expect(() => validateDatabaseVersion(db, 10)).toThrow('identity')
       db.prepare('UPDATE discovery_jobs SET identity=?').run(
         jobIdentity('boss', job().url, job().externalId).identity,
       )
       db.prepare('DELETE FROM discovery_requests WHERE request_id=?').run('integrity')
-      expect(() => validateDatabaseVersion(db, 9)).toThrow('binding')
+      expect(() => validateDatabaseVersion(db, 10)).toThrow('binding')
     } finally {
       c.database.close()
     }

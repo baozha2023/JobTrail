@@ -1,4 +1,10 @@
-import { createAgentModel } from './model'
+import {
+  checkpointResponse,
+  createAgentModel,
+  reportedResponsesUsage,
+  requireCompletedResponse,
+  type AgentModel,
+} from './model'
 import {
   appendExamSchema,
   createExamSchema,
@@ -10,7 +16,6 @@ import fs from 'node:fs'
 import { captureError } from '../diagnostics'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { ChatOpenAI } from '@langchain/openai'
 import {
   AIMessage,
   HumanMessage,
@@ -34,19 +39,28 @@ import { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite'
 import { z } from 'zod'
 import type { ConfigService } from '../config'
 import { MCP_TOOLS } from '../mcp-contracts'
+import { previewInput } from '../mcp/discovery'
 import type { Services } from '../service-container'
 import { AppServiceError } from '../services/errors'
 import { extractDocument, type DocumentVisual } from './document'
 import { AgentFileStore, ATTACHMENT_MARKER } from './files'
 import { AgentMcpClient } from './mcp-client'
 import { AgentArchive } from './archive'
+import {
+  discoveryProgressInTurn,
+  discoveryProgressTools,
+  duplicateDiscoveryProgress,
+  waitForDiscoveryRun,
+} from './discovery-tools'
 import { buildAgentSystemPrompt } from './prompt'
+import { countMessageTokens } from './token-count'
 import type { AgentRuntimeInfo } from './runtime'
 import {
   ContextBaseline,
   ContextDisplay,
   contextBudget,
   contextKey,
+  confirmInputTokens,
   createContextBaseline,
   createCompactedContextBaseline,
   measureContext,
@@ -150,6 +164,9 @@ class AgentGraphFactory {
     )
 
     const loadResume = (resumeId: number) => {
+      // A model request or an interrupt can outlive the setting that allowed the tool.
+      if (!this.config.reload().mcp.enabled)
+        throw new AppServiceError('VALIDATION_ERROR', 'MCP 连接已关闭')
       const resume = this.services.resumes.get(resumeId)
       return { resumeId: resume.id, name: resume.name, note: resume.note }
     }
@@ -230,7 +247,19 @@ class AgentGraphFactory {
               payload.taskId = context.job_id
             }
           }
-          return this.mcp.call(descriptor.name, payload, getConfig().signal)
+          const signal = getConfig().signal
+          const preview = descriptor.name === 'get_job_search' && payload.includePreview === true
+          if (preview) delete payload.includePreview
+          const result = await this.mcp.call(descriptor.name, payload, signal)
+          if (!discoveryProgressTools.has(descriptor.name)) return result
+          return waitForDiscoveryRun(
+            result,
+            (id) => this.services.discovery.run(id),
+            signal,
+            preview
+              ? (id) => this.mcp.call('list_discovered_jobs', previewInput(id), signal)
+              : undefined,
+          )
         },
         {
           name: descriptor.name,
@@ -253,7 +282,10 @@ class AgentGraphFactory {
       'match_resume',
       'read_resume',
       ...MCP_TOOLS.filter(
-        (descriptor) => descriptor.readOnly && descriptor.readOnlyHint !== false,
+        (descriptor) =>
+          descriptor.readOnly &&
+          descriptor.readOnlyHint !== false &&
+          !discoveryProgressTools.has(descriptor.name),
       ).map((descriptor) => descriptor.name),
     ])
     const pendingTools = (state: typeof State.State) => {
@@ -272,6 +304,12 @@ class AgentGraphFactory {
     const runTool = async (state: typeof State.State) => {
       const calls = pendingTools(state)
       if (!calls.length) throw new Error('没有待执行的工具调用')
+      const first = calls[0]
+      if (
+        discoveryProgressTools.has(first.name) &&
+        discoveryProgressInTurn(state.messages).alreadyRead(first)
+      )
+        return { messages: [duplicateDiscoveryProgress(first, this.config.get().locale)] }
       // ToolNode executes independent reads concurrently. Confirmation-producing
       // calls stay ordered so an interrupted write cannot replay another write.
       const batch = [] as typeof calls
@@ -285,50 +323,50 @@ class AgentGraphFactory {
         getConfig(),
       )
     }
-    const modelNode = async (state: typeof State.State) => {
+    const agentTools = (messages: BaseMessage[], enabled: boolean) =>
+      discoveryProgressInTurn(messages).finalizing ? [] : enabled ? allTools : [askUser]
+    const prepareInput = async (state: typeof State.State, conversationId: string) => {
       const settings = this.config.reload()
       const budget = contextBudget(settings.ai)
-      const model = this.model(budget.outputTokens)
-      const availableTools = settings.mcp.enabled ? allTools : [askUser]
-      const conversationId = String(getConfig()?.configurable?.thread_id ?? '')
-      const recent = await this.prepareMessages(state.messages, conversationId)
+      const tools = agentTools(state.messages, settings.mcp.enabled)
       const system = this.system(settings.mcp.enabled, state.summary)
-      const context = measureContext(
-        settings.ai,
-        system,
-        recent,
-        availableTools,
-        state.contextBaseline,
-      )
-      if (context.tokens > budget.inputTokens)
-        throw new AppServiceError(
-          'VALIDATION_ERROR',
-          '当前单轮内容超出上下文窗口的输入预算，请缩短输入或附件',
-        )
-      const response = await model.bindTools(availableTools).invoke([system, ...recent])
-      const ids = response.tool_calls?.map((call) => call.id)
-      if (ids?.some((id) => !id) || (ids && new Set(ids).size !== ids.length))
-        throw new Error('模型返回了缺少或重复 ID 的工具调用')
-      return {
-        messages: [response],
-        contextBaseline:
-          createContextBaseline(context, response.usage_metadata) ?? state.contextBaseline,
-      }
+      const recent = await this.prepareMessages(state.messages, conversationId)
+      const context = measureContext(settings.ai, system, recent, tools, state.contextBaseline)
+      return { settings, budget, tools, messages: [system, ...recent], context }
     }
-    const currentContext = async (state: Partial<typeof State.State>, conversationId: string) => {
-      if (!state.messages?.length && !state.summary) return null
-      const settings = this.config.reload()
-      const context = measureContext(
-        settings.ai,
-        this.system(settings.mcp.enabled, state.summary ?? ''),
-        await this.prepareMessages(state.messages ?? [], conversationId),
-        settings.mcp.enabled ? allTools : [askUser],
-        state.contextBaseline,
+    const modelNode = async (state: typeof State.State) => {
+      const config = getConfig()
+      const conversationId = String(config?.configurable?.thread_id ?? '')
+      const { settings, budget, tools, messages, context } = await prepareInput(
+        state,
+        conversationId,
       )
+      const model = this.modelForTools(settings.ai, budget.outputTokens, tools)
+      const actual = await this.confirmContext(model, messages, context, budget.inputTokens)
+      this.assertInputBudget(actual.tokens, budget.inputTokens)
+      const response = await model.invoke(messages, { signal: config?.signal })
+      const usage = reportedResponsesUsage(response)
+      const checkpoint = checkpointResponse(response, usage)
+      try {
+        requireCompletedResponse(response)
+        const calls = response.tool_calls ?? []
+        if (response.invalid_tool_calls?.length || (!calls.length && !response.text.trim()))
+          throw new AppServiceError('AI_RESPONSE_INCOMPLETE', '模型未返回有效的正文或工具调用')
+        const ids = new Set<string>()
+        for (const { id, name } of calls) {
+          if (!id?.trim() || ids.has(id) || !tools.some((tool) => tool.name === name))
+            throw new AppServiceError('AI_RESPONSE_INCOMPLETE', '模型返回了无效的工具调用')
+          ids.add(id)
+        }
+      } catch (error) {
+        if (checkpoint.id && response.response_metadata.status)
+          this.archive.agentCall(conversationId, checkpoint)
+        throw error
+      }
       return {
-        key: context.key,
-        contextTokens: context.tokens,
-        contextEstimated: context.estimated,
+        messages: [checkpoint],
+        contextBaseline:
+          createContextBaseline(context, usage) ?? actual.baseline ?? state.contextBaseline,
       }
     }
     const contextUsage = (state: Partial<typeof State.State>) => {
@@ -336,7 +374,7 @@ class AgentGraphFactory {
       const key = contextKey(
         settings.ai,
         this.system(settings.mcp.enabled, state.summary ?? ''),
-        settings.mcp.enabled ? allTools : [askUser],
+        agentTools(state.messages ?? [], settings.mcp.enabled),
       )
       if (state.contextDisplay?.key === key) return state.contextDisplay
       return { contextTokens: null, contextEstimated: true }
@@ -348,40 +386,48 @@ class AgentGraphFactory {
     }
     const archiveAgent = async (state: typeof State.State) => {
       archiveNode(state)
-      const context = await currentContext(
+      const { context } = await prepareInput(
         state,
         String(getConfig()?.configurable?.thread_id ?? ''),
       )
-      if (!context) return {}
       return {
-        contextTokens: context.contextTokens,
-        contextEstimated: context.contextEstimated,
-        contextDisplay: context,
+        contextTokens: context.tokens,
+        contextEstimated: context.estimated,
+        contextDisplay: {
+          key: context.key,
+          contextTokens: context.tokens,
+          contextEstimated: context.estimated,
+        },
       }
     }
     const preflight = async (state: typeof State.State) => {
-      const settings = this.config.reload()
       const conversationId = String(getConfig()?.configurable?.thread_id ?? '')
-      const context = await currentContext(state, conversationId)
-      const tokens = context?.contextTokens ?? 0
-      const budget = contextBudget(settings.ai)
+      const { settings, budget, tools, messages, context } = await prepareInput(
+        state,
+        conversationId,
+      )
       const hasOlderTurn =
         state.messages.filter((message) => message instanceof HumanMessage).length > 1
-      if (state.mode !== 'compact' && !hasOlderTurn && tokens > budget.inputTokens)
-        throw new AppServiceError(
-          'VALIDATION_ERROR',
-          '当前单轮内容超出上下文窗口的输入预算，请缩短输入或附件',
-        )
+      if (state.mode === 'compact' || !hasOlderTurn)
+        return {
+          contextTokens: state.messages.length || state.summary ? context.tokens : 0,
+          contextEstimated: context.estimated,
+          needsCompact: false,
+        }
+
+      const model = this.modelForTools(settings.ai, budget.outputTokens, tools)
+      const actual = await this.confirmContext(model, messages, context, budget.compactTokens)
       return {
-        contextTokens: tokens,
-        contextEstimated: context?.contextEstimated ?? true,
-        needsCompact: hasOlderTurn && tokens >= budget.compactTokens,
+        contextTokens: actual.tokens,
+        contextEstimated: !actual.baseline && context.estimated,
+        contextBaseline: actual.baseline ?? state.contextBaseline,
+        needsCompact: actual.tokens >= budget.compactTokens,
       }
     }
     const compactNode = async (state: typeof State.State) => {
       const conversationId = String(getConfig()?.configurable?.thread_id ?? '')
       const settings = this.config.reload()
-      return this.compact(state, conversationId, settings.mcp.enabled ? allTools : [askUser])
+      return this.compact(state, conversationId, agentTools(state.messages, settings.mcp.enabled))
     }
     const archiveCompact = async (state: typeof State.State) => {
       const result = state.lastCompact
@@ -400,7 +446,7 @@ class AgentGraphFactory {
           key: contextKey(
             settings.ai,
             this.system(settings.mcp.enabled, state.summary),
-            settings.mcp.enabled ? allTools : [askUser],
+            agentTools(state.messages, settings.mcp.enabled),
           ),
           contextTokens: state.contextTokens,
           contextEstimated: state.contextEstimated,
@@ -450,8 +496,44 @@ class AgentGraphFactory {
     return { graph, contextUsage }
   }
 
-  private model(maxTokens?: number): ChatOpenAI {
-    return createAgentModel(this.config.reload().ai, maxTokens)
+  private modelForTools(
+    ai: ReturnType<ConfigService['get']>['ai'],
+    maxTokens: number,
+    tools: Parameters<AgentModel['bindTools']>[0],
+  ): AgentModel {
+    const model = createAgentModel(ai, maxTokens)
+    return tools.length ? model.bindTools(tools, { strict: false }) : model
+  }
+
+  private async confirmContext(
+    model: AgentModel,
+    messages: BaseMessage[],
+    context: ReturnType<typeof measureContext>,
+    threshold: number,
+  ): Promise<{ tokens: number; baseline: ContextBaseline | null }> {
+    const actual = context.estimated
+      ? await confirmInputTokens(context.tokens, threshold, () =>
+          model.countInputTokens(messages, getConfig()?.signal),
+        )
+      : null
+    return {
+      tokens: actual ?? context.tokens,
+      baseline:
+        actual === null
+          ? null
+          : {
+              key: context.key,
+              messageHashes: context.messageHashes,
+              localTokens: context.localTokens,
+              inputTokens: actual,
+              estimated: false,
+            },
+    }
+  }
+
+  private assertInputBudget(tokens: number, budget: number): void {
+    if (tokens > budget)
+      throw new AppServiceError('AI_CONTEXT_LIMIT', '模型输入超出上下文窗口，请缩短输入或附件')
   }
 
   private system(mcpEnabled: boolean, summary: string): SystemMessage {
@@ -461,12 +543,11 @@ class AgentGraphFactory {
   private async compact(
     state: typeof State.State,
     conversationId: string,
-    availableTools: unknown[],
+    availableTools: Parameters<AgentModel['bindTools']>[0],
   ) {
     const settings = this.config.reload()
     const budget = contextBudget(settings.ai)
     const { windowTokens } = budget
-    const model = this.model()
     const beforeContext = measureContext(
       settings.ai,
       this.system(settings.mcp.enabled, state.summary),
@@ -491,7 +572,7 @@ class AgentGraphFactory {
     for (let index = turns.length - 1; index >= 0; index--) {
       if (state.mode === 'compact' && keep.length) break
       const prepared = await this.prepareMessages(turns[index], conversationId)
-      const tokens = (await model.getNumTokensFromMessages(prepared)).totalCount
+      const tokens = countMessageTokens(settings.ai.modelId, prepared).totalCount
       if (keepTokens + tokens > keepBudget) {
         // Automatic compaction runs after the new user turn has entered the graph, so
         // that unanswered turn must remain intact and the final budget check should
@@ -525,7 +606,7 @@ class AgentGraphFactory {
       }
     }
     const maxSummaryTokens = Math.max(512, Math.min(8_000, Math.floor(windowTokens * 0.1)))
-    const summaryModel = this.model(maxSummaryTokens)
+    const summaryModel = createAgentModel(settings.ai, maxSummaryTokens)
     let summary = state.summary
     let response: AIMessage | null = null
     let input = 0
@@ -544,8 +625,6 @@ class AgentGraphFactory {
         batches.push(batch)
         batch = prepared
       } else batch = proposed
-      if ((await summaryModel.getNumTokensFromMessages(batch)).totalCount > windowTokens * 0.6)
-        throw new AppServiceError('VALIDATION_ERROR', '单轮内容超出摘要预算，请缩短输入或附件')
     }
     if (batch.length) batches.push(batch)
     for (const part of batches) {
@@ -556,21 +635,23 @@ class AgentGraphFactory {
         ...part,
         new HumanMessage('请给出更新后的简洁摘要。'),
       ]
-      if (
-        (await summaryModel.getNumTokensFromMessages(summaryMessages)).totalCount +
-          maxSummaryTokens >
-        windowTokens
+      const summaryBudget = windowTokens - maxSummaryTokens
+      const estimate = (await summaryModel.getNumTokensFromMessages(summaryMessages)).totalCount
+      const signal = getConfig()?.signal
+      const actual = await confirmInputTokens(estimate, summaryBudget, () =>
+        summaryModel.countInputTokens(summaryMessages, signal),
       )
-        throw new AppServiceError(
-          'VALIDATION_ERROR',
-          '摘要请求超出上下文窗口的输入预算，请缩短当前单轮内容',
-        )
-      response = await summaryModel.invoke(summaryMessages)
-      this.archive.compactCall(conversationId, response.id ?? randomUUID(), response)
-      if (typeof response.content !== 'string' || !response.content.trim())
-        throw new Error('摘要模型未返回有效文本')
-      summary = response.content
-      const usage = response.usage_metadata
+      this.assertInputBudget(actual ?? estimate, summaryBudget)
+      response = await summaryModel.invoke(summaryMessages, { signal })
+      const usage = reportedResponsesUsage(response)
+      this.archive.compactCall(
+        conversationId,
+        response.id ?? randomUUID(),
+        checkpointResponse(response, usage),
+      )
+      requireCompletedResponse(response)
+      if (!response.text.trim()) throw new Error('摘要模型未返回有效文本')
+      summary = response.text
       if (usage?.input_tokens === undefined) inputKnown = false
       else input += usage.input_tokens
       if (usage?.output_tokens === undefined) outputKnown = false
@@ -579,30 +660,29 @@ class AgentGraphFactory {
       else cached += usage.input_token_details.cache_read
     }
     const keptMessages = await this.prepareMessages(keep.flat(), conversationId)
-    const afterContext = measureContext(
-      settings.ai,
-      this.system(settings.mcp.enabled, summary),
-      keptMessages,
-      availableTools,
+    const nextSystem = this.system(settings.mcp.enabled, summary)
+    const afterContext = measureContext(settings.ai, nextSystem, keptMessages, availableTools)
+    const projected = createCompactedContextBaseline(beforeContext, afterContext)
+    const nextModel = this.modelForTools(settings.ai, budget.outputTokens, availableTools)
+    const actual = await this.confirmContext(
+      nextModel,
+      [nextSystem, ...keptMessages],
+      { ...afterContext, tokens: projected.inputTokens },
+      budget.inputTokens,
     )
-    const contextBaseline = createCompactedContextBaseline(beforeContext, afterContext)
-    const afterTokens = contextBaseline.inputTokens
-    // Fifty percent is the retention target, not a second hard context limit. The
-    // fixed prompt and the current unanswered turn can legitimately put automatic
-    // compaction above that target, but the request must leave room for a reply.
-    if (afterTokens > budget.inputTokens)
-      throw new AppServiceError('VALIDATION_ERROR', '摘要后仍超出目标上下文，请缩短当前单轮内容')
+    this.assertInputBudget(actual.tokens, budget.inputTokens)
+    const contextBaseline = actual.baseline ?? projected
     return {
       summary,
       messages: older.map((message) => new RemoveMessage({ id: message.id! })),
       needsCompact: false,
-      contextTokens: afterTokens,
-      contextEstimated: true,
+      contextTokens: actual.tokens,
+      contextEstimated: contextBaseline.estimated,
       contextBaseline,
       lastCompact: {
         id: randomUUID(),
         beforeTokens: state.contextTokens,
-        afterTokens,
+        afterTokens: actual.tokens,
         usage: response
           ? [inputKnown ? input : null, outputKnown ? output : null, cachedKnown ? cached : null]
           : null,
@@ -634,7 +714,7 @@ class AgentGraphFactory {
     for (const message of messages) {
       if (message instanceof ToolMessage) {
         const artifact = message.artifact as ResumeDocumentArtifact | undefined
-        if (artifact?.kind !== 'resume-document') {
+        if (artifact?.kind !== 'resume-document' || !this.config.get().mcp.enabled) {
           result.push(message)
           continue
         }

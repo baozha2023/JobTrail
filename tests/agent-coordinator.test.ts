@@ -31,6 +31,7 @@ const jobIds = [
   '10000000-0000-4000-8000-000000000003',
   '10000000-0000-4000-8000-000000000004',
 ]
+const searchRunId = '22222222-2222-4222-8222-222222222222'
 const usage: AgentHistory['usage'] = {
   inputTokens: 0,
   outputTokens: 0,
@@ -148,6 +149,16 @@ async function tick(): Promise<void> {
 beforeEach(() => mocks.fork.mockReset())
 
 describe('agent coordinator', () => {
+  it('rejects an account-only notification before admitting an agent job', async () => {
+    const f = fixture()
+    const continuation = vi.spyOn(f.agent, 'discoveryContinuation')
+    await expect(
+      f.coordinator.notifyDiscovery(ids[0], { platform: 'boss' }, jobIds[0]),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    expect(continuation).not.toHaveBeenCalled()
+    expect(f.workers).toHaveLength(0)
+  })
+
   it('reserves a cold worker outside the waiting capacity and cancels it without dispatching the old input', async () => {
     const original = FakeWorker.prototype.postMessage
     const post = vi.spyOn(FakeWorker.prototype, 'postMessage').mockImplementation(function (
@@ -254,7 +265,7 @@ describe('agent coordinator', () => {
       .mockResolvedValueOnce([{ kind: 'text', text: 'queued language' }])
       .mockResolvedValueOnce([{ kind: 'text', text: 'execution language' }])
     const notificationEvent = f.events.length
-    await f.coordinator.notifyDiscovery(ids[0], { platform: 'boss' }, jobIds[2])
+    await f.coordinator.notifyDiscovery(ids[0], { platform: 'boss', runId: searchRunId }, jobIds[2])
     await tick()
     expect(
       f.events
@@ -428,7 +439,7 @@ describe('agent coordinator', () => {
     await f.coordinator.editQueue(ids[0], { action: 'begin', itemId: jobIds[0] })
     pending = null
     // The pending state is rechecked when another operation is admitted.
-    await f.coordinator.notifyDiscovery(ids[0], { platform: 'boss' }, jobIds[3])
+    await f.coordinator.notifyDiscovery(ids[0], { platform: 'boss', runId: searchRunId }, jobIds[3])
     await tick()
     f.workers[0].finish(jobIds[3])
     await tick()
@@ -519,11 +530,15 @@ describe('agent coordinator', () => {
     expect(results.find((item) => item.status === 'rejected')).toMatchObject({
       reason: { code: 'AGENT_QUEUE_FULL' },
     })
-    await f.coordinator.notifyDiscovery(ids[0], { platform: 'boss' }, extra[4])
-    await f.coordinator.notifyDiscovery(ids[0], { platform: 'liepin' }, extra[5])
+    await f.coordinator.notifyDiscovery(ids[0], { platform: 'boss', runId: searchRunId }, extra[4])
     await f.coordinator.notifyDiscovery(
       ids[0],
-      { platform: 'boss' },
+      { platform: 'liepin', runId: searchRunId },
+      extra[5],
+    )
+    await f.coordinator.notifyDiscovery(
+      ids[0],
+      { platform: 'boss', runId: searchRunId },
       '30000000-0000-4000-8000-000000000001',
     )
     expect((await f.coordinator.history(ids[0])).queue!.internal).toHaveLength(2)
@@ -560,7 +575,7 @@ describe('agent coordinator', () => {
     f.workers[0].finish(jobIds[0])
     await tick()
     expect(f.workers[0].runJobIds()).toEqual([jobIds[0]])
-    await f.coordinator.notifyDiscovery(ids[0], { platform: 'boss' }, jobIds[3])
+    await f.coordinator.notifyDiscovery(ids[0], { platform: 'boss', runId: searchRunId }, jobIds[3])
     await tick()
     expect(f.workers[0].runJobIds().at(-1)).toBe(jobIds[3])
     await f.coordinator.editQueue(ids[0], {

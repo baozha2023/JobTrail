@@ -246,6 +246,36 @@ export const ERROR_CODES = {
     ui: true,
     translationKey: 'error.AI_API_KEY_EMPTY',
   },
+  AI_AUTH_FAILED: {
+    category: 'model',
+    level: 'error',
+    ui: true,
+    translationKey: 'error.AI_AUTH_FAILED',
+  },
+  AI_MODEL_NOT_FOUND: {
+    category: 'model',
+    level: 'error',
+    ui: true,
+    translationKey: 'error.AI_MODEL_NOT_FOUND',
+  },
+  AI_ENDPOINT_UNSUPPORTED: {
+    category: 'model',
+    level: 'error',
+    ui: true,
+    translationKey: 'error.AI_ENDPOINT_UNSUPPORTED',
+  },
+  AI_CONTEXT_LIMIT: {
+    category: 'model',
+    level: 'warn',
+    ui: true,
+    translationKey: 'error.AI_CONTEXT_LIMIT',
+  },
+  AI_RESPONSE_INCOMPLETE: {
+    category: 'model',
+    level: 'warn',
+    ui: true,
+    translationKey: 'error.AI_RESPONSE_INCOMPLETE',
+  },
   EXAM_GRADING_FAILED: {
     category: 'model',
     level: 'error',

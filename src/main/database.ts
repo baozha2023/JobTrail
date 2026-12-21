@@ -1,5 +1,5 @@
 import { validateDatabaseVersion } from './persistence/validation'
-import { SCHEMA_V9 } from './persistence/schema-v9'
+import { SCHEMA_V10 } from './persistence/schema-v10'
 import { CompanyLocationRepository } from './repositories/company-location-repository'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -71,7 +71,7 @@ export class DatabaseManager {
     if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").get())
       throw new DatabaseVersionError(0)
 
-    this.db.exec(SCHEMA_V9)
+    this.db.exec(SCHEMA_V10)
 
     this.seed()
   }

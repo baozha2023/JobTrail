@@ -28,7 +28,7 @@
 | `pnpm test:watch`                 | Electron 环境中的 Vitest 监听                                                      |
 | `pnpm test:mcp:package`           | 双 MCP 协议、工具与权限边界、系统 Edge、动态网页、缺少 Edge 的错误语义及包内容检查 |
 | `pnpm test:mcp:launcher`          | 构建启动器，验证更新、根启动器 MCP 通道和生命周期                                  |
-| `pnpm test:agent:package`         | 隔离模型端点、utility process、队列、MCP、PDF、重载、备份暂停与退出                |
+| `pnpm test:agent:package`         | 隔离 Responses 端点、工具续接、重启与压缩、并发队列、MCP、PDF、备份暂停与退出      |
 | `pnpm test:exams:package`         | 出题、作答、评分、默认答案隔离和 PDF 导出                                          |
 | `pnpm test:compatibility:package` | 正式历史版本的启动升级、加密备份导入、往返及数据保留                               |
 | `pnpm test:onboarding:package`    | 两套引导、重启续接、语言主题、窗口尺寸、焦点及原生岗位网页协同                     |
@@ -37,7 +37,7 @@
 | `pnpm test:discovery:local`       | 隔离 Session 网络、账号和历史弹窗、合成会话重启、MCP 冷启动及桌面复用              |
 | `pnpm test:discovery:package`     | 九平台匿名采集门禁、零批次、零结果与历史界面                                       |
 
-`run-vitest-electron.mjs` 与 `vitest-electron-entry.mjs` 负责 Electron 测试进程。构建和发布模块的 `*.test.mjs` 由测试通配符持续发现。`electron-download-proxy.test.mjs` 使用本地合成下载验证官方 Electron 下载器的 HTTPS CONNECT 代理支持。
+`run-vitest-electron.mjs` 与 `vitest-electron-entry.mjs` 负责 Electron 测试进程。构建和发布模块的 `*.test.mjs` 由测试通配符持续发现。`electron-download-proxy.test.mjs` 使用本地合成下载验证官方 Electron 下载器的 HTTPS CONNECT 代理支持。`build-dependencies.test.mjs` 使用实际安装的依赖验证 ASAR 目录打包、临时文件同步及异步清理和 Cheerio 选择器。
 
 MCP 网页与文档截图场景需要系统 Edge Stable，启动器相关场景还需要 Rust 工具链及以下原生程序。
 
@@ -48,7 +48,7 @@ cargo build --locked --release --manifest-path native/bootstrap/Cargo.toml --bin
 
 兼容验收需要保留脚本引用的正式 Git 历史及 `tests/fixtures/` 冻结样本。正式迁移样本、原始导出代码和双 MCP 协议用例属于持续兼容契约，当前元数据从 `package.json`、持久化版本常量及内置目录读取。
 
-v2.10.0 的历史验收纳入 v2.9.0 原始提交 `edf48d7`，覆盖数据库 v9、配置 v2 的直接启动及备份往返。引导安装包验收还覆盖发现页快捷新增、保存、打开和删除后重新保存，以及编辑弹窗与原生网页的遮挡恢复。
+历史验收覆盖 v1.0.0 至 v2.10.0 共 18 个正式版本。最近两个来源使用 v2.9.0 原始提交 `edf48d7` 和 v2.10.0 原始提交 `b6e0b28`，覆盖数据库 v9 至 v10 的启动升级及备份往返。引导安装包验收还覆盖发现页快捷新增、保存、打开和删除后重新保存，以及编辑弹窗与原生网页的遮挡恢复。
 
 Rust 检查入口见 `AGENTS.md`。原生测试覆盖语言、安装控件布局、卸载确认、目录保护、启动和更新回滚。依赖审查同时核对完整锁文件与 Windows x64 依赖图。
 

@@ -2,6 +2,7 @@ import { registerChannel } from './register-channel'
 import type { JobDiscoveryService } from '../discovery/service'
 export function registerDiscoveryIpc(service: JobDiscoveryService) {
   registerChannel('discovery:status', (...args) => service.status(...args))
+  registerChannel('discovery:checkAccount', (...args) => service.checkAccount(...args))
   registerChannel('discovery:start', (...args) => service.start(...args))
   registerChannel('discovery:run', (...args) => service.run(...args))
   registerChannel('discovery:list', (...args) => service.list(...args))

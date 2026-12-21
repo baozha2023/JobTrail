@@ -19,7 +19,6 @@ export function useDiscoveryRecovery(options: {
   restoreBrowser(): Promise<void>
   account(platform: JobPlatform): PlatformStatus | undefined
   fail(error: unknown): void
-  recovered?(target: DiscoveryRecoveryTarget): void
 }) {
   const { t } = useI18n()
   const api = window.zhijiApi.discovery
@@ -27,6 +26,7 @@ export function useDiscoveryRecovery(options: {
   const loginPlatform = ref<JobPlatform | null>(null)
   const qrState = ref<QrLoginState | null>(null)
   const qrBusy = ref(false)
+  const accountChecking = ref(false)
   const qrError = ref('')
   const sourceLogin = shallowRef<DiscoveryRecoveryTarget | null>(null)
   const verificationState = ref<SourceVerificationState | null>(null)
@@ -49,6 +49,7 @@ export function useDiscoveryRecovery(options: {
     if (disposed || seq !== qrSequence) return
     sourceLogin.value = target ?? null
     accounts.value = true
+    accountChecking.value = false
     qrError.value = ''
     loginPlatform.value = null
     await options.hideBrowser()
@@ -65,6 +66,7 @@ export function useDiscoveryRecovery(options: {
     loginPlatform.value = null
     qrState.value = null
     qrBusy.value = false
+    accountChecking.value = false
     if (cancelledSource) await closeVerification()
     if (platform) await api.qrLogin({ action: 'cancel', platform })
     if (disposed) return
@@ -97,7 +99,6 @@ export function useDiscoveryRecovery(options: {
       if (sourceLogin.value === target) {
         sourceLogin.value = null
         await closeAccounts()
-        if (!target.runId && !disposed) options.recovered?.(target)
       }
     }
   }
@@ -107,6 +108,7 @@ export function useDiscoveryRecovery(options: {
     const previous = loginPlatform.value
     loginPlatform.value = platform
     qrBusy.value = true
+    accountChecking.value = false
     qrError.value = ''
     qrState.value = null
     try {
@@ -126,14 +128,26 @@ export function useDiscoveryRecovery(options: {
   }
 
   async function chooseAccount(platform: JobPlatform) {
+    if (accountChecking.value && loginPlatform.value === platform) return
     if (options.account(platform)?.state !== 'authenticated') return login(platform)
-    ++qrSequence
-    const previous = loginPlatform.value
+    const seq = ++qrSequence
+    const previousQr = qrBusy.value || qrState.value ? loginPlatform.value : null
     loginPlatform.value = platform
     qrState.value = null
     qrBusy.value = false
+    accountChecking.value = true
     qrError.value = ''
-    if (previous) await api.qrLogin({ action: 'cancel', platform: previous })
+    try {
+      if (previousQr) await api.qrLogin({ action: 'cancel', platform: previousQr })
+      if (disposed || seq !== qrSequence) return
+      await api.checkAccount(platform)
+      if (seq === qrSequence && !disposed) await options.refreshAccounts()
+    } catch (error) {
+      if (seq === qrSequence)
+        qrError.value = t('discovery.accountCheckFailed', { error: getErrorMessage(error, t) })
+    } finally {
+      if (seq === qrSequence) accountChecking.value = false
+    }
   }
 
   async function verifyLogin(action: 'verify' | 'retry') {
@@ -234,6 +248,7 @@ export function useDiscoveryRecovery(options: {
     ++qrSequence
     loginPlatform.value = null
     qrState.value = null
+    accountChecking.value = false
   }
 
   async function dispose() {
@@ -259,6 +274,7 @@ export function useDiscoveryRecovery(options: {
     loginPlatform,
     qrState,
     qrBusy,
+    accountChecking,
     qrError,
     sourceLogin,
     verificationState,

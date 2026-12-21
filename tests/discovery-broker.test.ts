@@ -30,6 +30,7 @@ async function fixture(enabled = () => true) {
   const status = vi.fn().mockResolvedValue([])
   const runtime = {
     status,
+    checkAccount: vi.fn(),
     start: vi.fn(),
     continue: vi.fn(),
     cancel: vi.fn(),

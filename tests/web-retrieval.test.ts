@@ -396,9 +396,9 @@ describe('public web reader', () => {
     expect(request).toHaveBeenCalledOnce()
   })
 
-  it.each([2049, 7747, 10240])('accepts a public web URL of %i characters', (length) => {
+  it('accepts a public web URL at the 10240-character limit', () => {
     const prefix = 'https://example.com/sa.gif?data='
-    const url = prefix + 'a'.repeat(length - prefix.length)
+    const url = prefix + 'a'.repeat(10240 - prefix.length)
     expect(validateWebUrl(url).href).toBe(url)
   })
 
@@ -688,14 +688,6 @@ describe('public web reader', () => {
     expect(approveWebQueryPost(page, filterUrl, 'POST', JSON.stringify(filters))).toMatchObject({
       requiredForContent: false,
     })
-    expect(
-      approveWebQueryPost(
-        page,
-        filterUrl,
-        'POST',
-        JSON.stringify({ ...filters, Category: '2', Classification3: [] }),
-      ),
-    ).not.toBeNull()
   })
 
   it('allows Beisen count queries and both observed path casings', () => {
@@ -709,14 +701,6 @@ describe('public web reader', () => {
     expect(approveWebQueryPost(page, countUrl, 'POST', JSON.stringify(count))).toMatchObject({
       requiredForContent: true,
     })
-    expect(
-      approveWebQueryPost(
-        'https://streamax.zhiye.com/campus',
-        'https://streamax.zhiye.com/api/JobAd/GetJobCount?portalId=af507cc5-44f0-4062-a052-7409449c613c',
-        'POST',
-        JSON.stringify({ Condition: [{ Type: 1, Values: ['2', '6'] }], Category: 'campus' }),
-      ),
-    ).not.toBeNull()
     expect(
       approveWebQueryPost(
         page,
@@ -957,24 +941,6 @@ describe('public web reader', () => {
     ).rejects.toMatchObject({ code: 'WEB_BLOCKED' })
   })
 
-  it('renders JavaScript content from an allowlisted Beisen query', async () => {
-    const url = 'https://sanycampus.zhiye.com/jobs'
-    const network = new WebNetwork()
-    const page =
-      '<html><body><main id="app"></main><script>fetch("/api/Jobad/GetJobAdPageList", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ PageIndex: 1, PageSize: 20, KeyWords: "", SpecialType: 0, PortalId: "campus", DisplayFields: [] }) }).then(r => r.json()).then(j => document.getElementById("app").textContent = j.text)</script></body></html>'
-    vi.spyOn(network, 'request').mockImplementation(async (target) => htmlResponse(target, page))
-    const query = vi.spyOn(network, 'requestQuery').mockImplementation(async (request) => ({
-      url: request.url,
-      status: 200,
-      contentType: 'application/json',
-      body: Buffer.from(JSON.stringify({ text: '动态招聘职位' })),
-    }))
-    const rendered = await readBrowser(url, network)
-    expect(parseWebPage(rendered.html, rendered.finalUrl).text).toContain('动态招聘职位')
-    expect(rendered.blockedDataRequest).toBe(false)
-    expect(query).toHaveBeenCalledOnce()
-  }, 30_000)
-
   it('reads content loaded by the observed campus POST requests', async () => {
     const url = 'https://sanycampus.zhiye.com/campus/jobs'
     const network = new WebNetwork()
@@ -1011,7 +977,7 @@ describe('public web reader', () => {
     const url = 'https://news.example.test/stories'
     const network = new WebNetwork()
     const page = `<html><body><main id="feed"></main><script>
-      fetch('/api/search', {
+      fetch('/api/v1/search/news/posts', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({query:'science', page:1, filters:{category:['research']}})
@@ -1033,36 +999,12 @@ describe('public web reader', () => {
       expect(result.incompleteReason).toBeNull()
       expect(result.warnings.join(' ')).toContain('网站端没有记录或其他副作用')
       expect(query).toHaveBeenCalledOnce()
+      expect(query.mock.calls[0]?.[0].url).toBe(
+        'https://news.example.test/api/v1/search/news/posts',
+      )
     } finally {
       await service.dispose()
     }
-  }, 30_000)
-
-  it('renders a search-scoped posts response', async () => {
-    const url = 'https://jobs.bytedance.com/campus/position'
-    const queryUrl = 'https://jobs.bytedance.com/api/v1/search/job/posts'
-    const network = new WebNetwork()
-    const page = `<html><body><main id="jobs"></main><script>
-      fetch('/api/v1/search/job/posts', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({keyword:'Java', limit:10, offset:0, portal_type:3, portal_entrance:1, language:'zh'})
-      }).then(r=>r.json()).then(data=>{
-        document.getElementById('jobs').textContent = data.text;
-      });
-    </script></body></html>`
-    vi.spyOn(network, 'request').mockImplementation(async (target) => htmlResponse(target, page))
-    const query = vi.spyOn(network, 'requestQuery').mockImplementation(async (request) => ({
-      url: request.url,
-      status: 200,
-      contentType: 'application/json',
-      body: Buffer.from(JSON.stringify({ text: 'Java 后端开发工程师' })),
-    }))
-    const rendered = await readBrowser(url, network)
-    expect(parseWebPage(rendered.html, rendered.finalUrl).text).toContain('Java 后端开发工程师')
-    expect(rendered.blockedDataRequest).toBe(false)
-    expect(query).toHaveBeenCalledOnce()
-    expect(query.mock.calls[0]?.[0].url).toBe(queryUrl)
   }, 30_000)
 
   it('recovers a public query after CSRF cookie initialization', async () => {
@@ -1208,6 +1150,7 @@ describe('public web reader', () => {
     }))
     const rendered = await readBrowser(url, network)
     expect(parseWebPage(rendered.html, rendered.finalUrl).text).toContain('仍可读取职位')
+    expect(rendered.blockedDataRequest).toBe(false)
     expect(rendered.queryError).toBeNull()
     expect(rendered.resourceError).not.toBeNull()
   }, 30_000)

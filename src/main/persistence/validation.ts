@@ -2,13 +2,14 @@ import Database from 'better-sqlite3'
 import { isDeepStrictEqual } from 'node:util'
 import { SCHEMA_V1 } from './schema-v1'
 import { SCHEMA_V2 } from './schema-v2'
+import { SCHEMA_V3 } from './schema-v3'
 import { SCHEMA_V4 } from './schema-v4'
 import { SCHEMA_V5 } from './schema-v5'
 import { SCHEMA_V6 } from './schema-v6'
 import { SCHEMA_V7 } from './schema-v7'
 import { SCHEMA_V8 } from './schema-v8'
 import { SCHEMA_V9 } from './schema-v9'
-import { SCHEMA_V3 } from './schema-v3'
+import { SCHEMA_V10 } from './schema-v10'
 import { CHECKPOINT_SCHEMA } from './schema-checkpoint'
 import { DatabaseVersionError } from './versions'
 import {
@@ -32,6 +33,19 @@ import {
   type SourceRow,
 } from '../discovery/persistence'
 type Db = InstanceType<typeof Database>
+const schemas = new Map<number, string>([
+  [1, SCHEMA_V1],
+  [2, SCHEMA_V2],
+  [3, SCHEMA_V3],
+  [4, SCHEMA_V4],
+  [5, SCHEMA_V5],
+  [6, SCHEMA_V6],
+  [7, SCHEMA_V7],
+  [8, SCHEMA_V8],
+  [9, SCHEMA_V9],
+  [10, SCHEMA_V10],
+])
+
 export function validateDatabaseVersion(db: Db, version: number): void {
   // Main and MCP can be active together. All reference and count checks must
   // observe one committed snapshot while another process keeps writing to WAL.
@@ -39,26 +53,7 @@ export function validateDatabaseVersion(db: Db, version: number): void {
 }
 
 function validateDatabaseSnapshot(db: Db, version: number): void {
-  const sql =
-    version === 1
-      ? SCHEMA_V1
-      : version === 2
-        ? SCHEMA_V2
-        : version === 3
-          ? SCHEMA_V3
-          : version === 4
-            ? SCHEMA_V4
-            : version === 5
-              ? SCHEMA_V5
-              : version === 6
-                ? SCHEMA_V6
-                : version === 7
-                  ? SCHEMA_V7
-                  : version === 8
-                    ? SCHEMA_V8
-                    : version === 9
-                      ? SCHEMA_V9
-                      : null
+  const sql = schemas.get(version)
   if (
     !sql ||
     db.pragma('user_version', { simple: true }) !== version ||

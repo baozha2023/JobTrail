@@ -1,3 +1,11 @@
+import {
+  functionCall,
+  responseEvents,
+  responseStream,
+  inputText,
+  type FixtureInputItem,
+  type FixtureRequest,
+} from '../scripts/responses-test-fixture.mjs'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -78,7 +86,7 @@ describe('built-in LangGraph agent', () => {
   )
 
   it('persists multi-turn messages and managed attachments in the same SQLite database', async () => {
-    const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = []
+    const requests: FixtureRequest[] = []
     let thirdRequestStarted!: () => void
     const thirdRequest = new Promise<void>((resolve) => {
       thirdRequestStarted = resolve
@@ -86,21 +94,18 @@ describe('built-in LangGraph agent', () => {
     const server = http.createServer(async (request, response) => {
       let body = ''
       for await (const chunk of request) body += chunk.toString()
-      requests.push(JSON.parse(body) as { messages: Array<{ role: string; content: unknown }> })
+      requests.push(JSON.parse(body) as FixtureRequest)
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      const id = `test-${requests.length}`
-      response.write(
-        `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta: { role: 'assistant', content: requests.length === 3 ? '部分回复' : '测试回复' }, finish_reason: null }] })}\n\n`,
-      )
+      expect(request.url).toBe('/v1/responses')
+      const stream = responseStream(`test-${requests.length}`)
+      response.write(stream.start())
+      response.write(stream.text(requests.length === 3 ? '部分回复' : '测试回复'))
       if (requests.length === 3) {
         thirdRequestStarted()
         await new Promise((resolve) => setTimeout(resolve, 500))
         if (response.destroyed) return
       }
-      response.write(
-        `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
-      )
-      response.end('data: [DONE]\n\n')
+      response.end(stream.finish())
     })
     servers.push(server)
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -246,7 +251,7 @@ describe('built-in LangGraph agent', () => {
     expect((await agent.history(conversation.id)).messages).toHaveLength(2)
     await agent.send(conversation.id, [{ kind: 'text', text: '继续' }], [])
     expect((await agent.history(conversation.id)).messages).toHaveLength(4)
-    expect(requests[1].messages.some((message) => message.role === 'assistant')).toBe(true)
+    expect(requests[1].input.some((message) => message.role === 'assistant')).toBe(true)
     const cancelled = agent.send(conversation.id, [{ kind: 'text', text: '停止这次回复' }], [])
     await thirdRequest
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -285,48 +290,40 @@ describe('built-in LangGraph agent', () => {
 
   it('uses a LangGraph interrupt for ask_user and resumes the same conversation', async () => {
     let requests = 0
-    const requestBodies: { messages: { role: string; content: string }[] }[] = []
+    const requestBodies: FixtureRequest[] = []
     const server = http.createServer(async (request, response) => {
       let body = ''
       for await (const chunk of request) body += chunk.toString()
       requestBodies.push(JSON.parse(body) as (typeof requestBodies)[number])
       requests++
-      const delta =
+      expect(request.url).toBe('/v1/responses')
+      const reply =
         requests === 1
           ? {
-              role: 'assistant',
-              tool_calls: [
+              items: [
                 {
-                  index: 0,
-                  id: 'call-question',
-                  type: 'function',
-                  function: {
-                    name: 'ask_user',
-                    arguments: JSON.stringify({
-                      questions: [
-                        {
-                          question: '目标城市是哪里？',
-                          options: [
-                            { label: '上海', description: '优先考虑长三角', recommended: true },
-                            { label: '北京', description: '优先考虑京津冀' },
-                          ],
-                        },
-                        { question: '希望的岗位方向？' },
-                      ],
-                    }),
-                  },
+                  type: 'reasoning',
+                  id: 'rs_question',
+                  summary: [],
+                  encrypted_content: 'opaque-question-replay',
                 },
+                functionCall('call-question', 'ask_user', {
+                  questions: [
+                    {
+                      question: '目标城市是哪里？',
+                      options: [
+                        { label: '上海', description: '优先考虑长三角', recommended: true },
+                        { label: '北京', description: '优先考虑京津冀' },
+                      ],
+                    },
+                    { question: '希望的岗位方向？' },
+                  ],
+                }),
               ],
             }
-          : { role: 'assistant', content: '已按上海继续分析。' }
+          : { text: '已按上海继续分析。' }
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      response.write(
-        `data: ${JSON.stringify({ id: `ask-${requests}`, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`,
-      )
-      response.write(
-        `data: ${JSON.stringify({ id: `ask-${requests}`, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta: {}, finish_reason: requests === 1 ? 'tool_calls' : 'stop' }] })}\n\n`,
-      )
-      response.end('data: [DONE]\n\n')
+      response.end(responseEvents(`ask-${requests}`, reply))
     })
     servers.push(server)
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -405,8 +402,21 @@ describe('built-in LangGraph agent', () => {
       expect(lastMessage?.role).toBe('assistant')
       if (lastMessage?.role === 'assistant') expect(lastMessage.text).toContain('上海')
       expect(requests).toBe(2)
+      const replay = requestBodies[1].input
+      expect(replay.map((item) => item.type).slice(-3)).toEqual([
+        'reasoning',
+        'function_call',
+        'function_call_output',
+      ])
+      expect(replay.at(-3)?.encrypted_content).toBe('opaque-question-replay')
+      expect(replay.at(-1)?.call_id).toBe('call-question')
+      expect(JSON.stringify(history)).not.toContain('opaque-question-replay')
       expect(
-        JSON.parse(requestBodies[1].messages.find((message) => message.role === 'tool')!.content),
+        JSON.parse(
+          String(
+            requestBodies[1].input.find((item) => item.type === 'function_call_output')?.output,
+          ),
+        ),
       ).toEqual([
         { question: '目标城市是哪里？', answer: '上海' },
         { question: '希望的岗位方向？', answer: 'Java 后端' },
@@ -419,61 +429,29 @@ describe('built-in LangGraph agent', () => {
 
   it('runs every tool call in one model response and resumes interrupts one at a time', async () => {
     let requests = 0
-    type RequestMessage = { role: string; content?: string; tool_call_id?: string }
+    type RequestMessage = FixtureInputItem
     let finalMessages: RequestMessage[] = []
     let latestMessages: RequestMessage[] = []
     const server = http.createServer(async (request, response) => {
       let body = ''
       for await (const chunk of request) body += chunk.toString()
       requests++
-      latestMessages = (JSON.parse(body) as { messages: RequestMessage[] }).messages
+      latestMessages = (JSON.parse(body) as FixtureRequest).input
       if (requests === 2) finalMessages = latestMessages
-      const delta =
+      expect(request.url).toBe('/v1/responses')
+      const reply =
         requests === 1
           ? {
-              role: 'assistant',
-              tool_calls: [
-                {
-                  index: 0,
-                  id: 'call-city',
-                  type: 'function',
-                  function: {
-                    name: 'ask_user',
-                    arguments: '{"questions":[{"question":"城市？"}]}',
-                  },
-                },
-                {
-                  index: 1,
-                  id: 'call-salary',
-                  type: 'function',
-                  function: {
-                    name: 'ask_user',
-                    arguments: '{"questions":[{"question":"薪资？"}]}',
-                  },
-                },
+              items: [
+                functionCall('call-city', 'ask_user', { questions: [{ question: '城市？' }] }),
+                functionCall('call-salary', 'ask_user', { questions: [{ question: '薪资？' }] }),
               ],
             }
           : requests === 3
-            ? {
-                role: 'assistant',
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: 'call-cancelled-read',
-                    type: 'function',
-                    function: { name: 'list_statuses', arguments: '{}' },
-                  },
-                ],
-              }
-            : { role: 'assistant', content: '已收到两个回答。' }
+            ? { items: [functionCall('call-cancelled-read', 'list_statuses', {})] }
+            : { text: '已收到两个回答。' }
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      response.write(
-        `data: ${JSON.stringify({ id: `multi-${requests}`, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`,
-      )
-      response.write(
-        `data: ${JSON.stringify({ id: `multi-${requests}`, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta: {}, finish_reason: requests === 1 || requests === 3 ? 'tool_calls' : 'stop' }] })}\n\n`,
-      )
-      response.end('data: [DONE]\n\n')
+      response.end(responseEvents(`multi-${requests}`, reply))
     })
     servers.push(server)
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -546,8 +524,8 @@ describe('built-in LangGraph agent', () => {
       expect(requests).toBe(2)
       expect(
         finalMessages
-          .filter((message) => message.role === 'tool')
-          .map((message) => message.tool_call_id),
+          .filter((item) => item.type === 'function_call_output')
+          .map((item) => item.call_id),
       ).toEqual(['call-city', 'call-salary'])
 
       config.update({ mcp: { enabled: true, requireWriteConfirmation: true } })
@@ -576,11 +554,13 @@ describe('built-in LangGraph agent', () => {
         await agent.send(conversation.id, [{ kind: 'text', text: `后续问题 ${index}` }], [])
       expect(
         latestMessages.some(
-          (message) => message.role === 'user' && message.content === '请补充条件',
+          (message) => message.role === 'user' && inputText(message) === '请补充条件',
         ),
       ).toBe(true)
       expect(
-        latestMessages.find((message) => message.tool_call_id === 'call-cancelled-read')?.content,
+        latestMessages.find(
+          (item) => item.call_id === 'call-cancelled-read' && item.type === 'function_call_output',
+        )?.output,
       ).toContain('已停止')
     } finally {
       await agent.close()
@@ -595,35 +575,19 @@ describe('built-in LangGraph agent', () => {
         /* consume body */
       }
       requests++
-      const delta =
+      expect(request.url).toBe('/v1/responses')
+      const reply =
         requests === 1
           ? {
-              role: 'assistant',
-              content: '先说明',
-              tool_calls: [
-                {
-                  index: 0,
-                  id: 'read-statuses',
-                  type: 'function',
-                  function: { name: 'list_statuses', arguments: '{}' },
-                },
-                {
-                  index: 1,
-                  id: 'read-industries',
-                  type: 'function',
-                  function: { name: 'list_industries', arguments: '{}' },
-                },
+              text: '先说明',
+              items: [
+                functionCall('read-statuses', 'list_statuses', {}),
+                functionCall('read-industries', 'list_industries', {}),
               ],
             }
-          : { role: 'assistant', content: '后总结' }
+          : { text: '后总结' }
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      response.write(
-        `data: ${JSON.stringify({ id: `parallel-${requests}`, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`,
-      )
-      response.write(
-        `data: ${JSON.stringify({ id: `parallel-${requests}`, object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta: {}, finish_reason: requests === 1 ? 'tool_calls' : 'stop' }] })}\n\n`,
-      )
-      response.end('data: [DONE]\n\n')
+      response.end(responseEvents(`parallel-${requests}`, reply))
     })
     servers.push(server)
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))

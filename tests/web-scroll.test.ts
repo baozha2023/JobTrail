@@ -32,16 +32,6 @@ const read = (service: WebRetrievalService, cursor?: string) =>
   )
 
 describe('single-cursor infinite scrolling', () => {
-  it('keeps short text in repeated content blocks', async () => {
-    const service = serviceFor({
-      '/jobs':
-        '<html><body><main><ul><li>甲一</li><li>甲二</li><li>甲三</li></ul></main></body></html>',
-    })
-    const result = await read(service)
-    expect(result.text).toContain('甲一')
-    expect(result.text).toContain('甲三')
-  }, 30_000)
-
   it('marks oversized dynamic DOM capture incomplete', async () => {
     const service = serviceFor({
       '/jobs': `<html><body><main id="feed"></main><script>
@@ -59,7 +49,8 @@ describe('single-cursor infinite scrolling', () => {
     const service = serviceFor({
       '/jobs': `<html><body><main><div id="feed">${Array.from(
         { length: 8 },
-        (_, index) => `<div class="feed-entry" style="height:260px">第${index}条 ${article}</div>`,
+        (_, index) =>
+          `<div class="feed-entry" style="height:260px"><div>第${index}条</div><div>${article}</div></div>`,
       ).join('')}</div></main><script>
         let added = false;
         addEventListener('scroll', () => {
@@ -77,22 +68,10 @@ describe('single-cursor infinite scrolling', () => {
       response = await read(service, response.nextCursor)
     }
     chunks.push(response.text)
-    expect(chunks.join(' ')).toContain('第0条')
-    expect(chunks.join(' ')).toContain('滚动新增资讯')
-  }, 30_000)
-
-  it('extracts repeated clickable cards that have no anchor elements', async () => {
-    const service = serviceFor({
-      '/jobs': `<html><body><main><div class="STJobList">${Array.from(
-        { length: 8 },
-        (_, index) =>
-          `<div class="STListItem" style="height:180px"><div>工程师岗位${index}</div><div>北京市</div></div>`,
-      ).join('')}</div></main></body></html>`,
-    })
-    const first = await read(service)
-    expect(first.text).toContain('工程师岗位0 北京市')
-    expect(first.text).toContain('工程师岗位7 北京市')
-    expect(first.nextCursor).not.toBeNull()
+    expect(chunks[0]).toContain('第0条 新闻正文')
+    const text = chunks.join('')
+    expect(text).toContain('第7条 新闻正文')
+    expect(text).toContain('滚动新增资讯')
   }, 30_000)
 
   it('loads a new window-scroll batch and replays the same cursor without another scroll', async () => {
@@ -255,9 +234,11 @@ describe('single-cursor infinite scrolling', () => {
   it('binds the unified cursor to all read parameters and preserves concurrent replay', async () => {
     const service = serviceFor({
       '/jobs':
-        '<html><body><main><ul><li style="height:1200px">岗位甲</li></ul></main></body></html>',
+        '<html><body><main><ul><li style="height:400px">甲一</li><li style="height:400px">甲二</li><li style="height:400px">甲三</li></ul></main></body></html>',
     })
     const first = await read(service)
+    expect(first.text).toContain('甲一')
+    expect(first.text).toContain('甲三')
     await expect(
       service.read(
         { url: 'https://jobs.example.test/jobs', cursor: first.nextCursor! },

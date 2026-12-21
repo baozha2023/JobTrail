@@ -76,7 +76,7 @@ it.each([1, 2, 3, 4, 5, 6, 7, 8])(
     const db = new Database(f.file)
     const fresh = new Database(':memory:')
     try {
-      validateDatabaseVersion(db, 9)
+      validateDatabaseVersion(db, 10)
       fresh.exec(SCHEMA_V9)
       expect(schema(db)).toEqual(schema(fresh))
       for (const [table, rows] of Object.entries(before)) {

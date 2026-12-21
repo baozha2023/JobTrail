@@ -169,6 +169,12 @@ export const jobDetailSchema = z
   })
   .refine((v) => !v.viewId || !!v.runId, 'A view requires its search')
 export type JobDetailInput = z.input<typeof jobDetailSchema>
+export const DISCOVERY_HISTORY_PAGE_SIZE = 20
+export const discoveryHistoryPageSchema = z
+  .number()
+  .int()
+  .positive()
+  .max(Math.floor(Number.MAX_SAFE_INTEGER / DISCOVERY_HISTORY_PAGE_SIZE) + 1)
 export const jobListSchema = z
   .strictObject({
     runId: z.string().uuid(),
@@ -178,6 +184,7 @@ export const jobListSchema = z
     sort: z.enum(['relevance', 'salary', 'discovered']).optional(),
   })
   .refine((q) => q.page === 1 || !!q.viewId, 'Subsequent pages require viewId')
+  .refine((q) => Number.isSafeInteger((q.page - 1) * q.pageSize), 'Invalid page offset')
 const saveJobFields = {
   jobId: z.string().min(1).max(100),
   statusId: z.number().int().positive(),
@@ -272,11 +279,51 @@ export interface SourceVerificationState {
   platform: JobPlatform
   phase: 'open' | 'checking' | 'resuming'
 }
-export const discoveryRecoveryTargetSchema = z.strictObject({
+export const discoverySearchRecoveryTargetSchema = z.strictObject({
   platform: platformSchema,
-  runId: z.string().uuid().optional(),
+  runId: z.string().uuid(),
+})
+export type DiscoverySearchRecoveryTarget = z.infer<typeof discoverySearchRecoveryTargetSchema>
+export const discoveryRecoveryTargetSchema = discoverySearchRecoveryTargetSchema.partial({
+  runId: true,
 })
 export type DiscoveryRecoveryTarget = z.infer<typeof discoveryRecoveryTargetSchema>
+
+export function readToolObject(content: unknown): Record<string, unknown> | undefined {
+  if (typeof content !== 'string') return undefined
+  try {
+    const parsed: unknown = JSON.parse(content)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+      return parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+const discoveryRunToolNames: ReadonlySet<string> = new Set([
+  'start_job_search',
+  'get_job_search',
+  'continue_job_search',
+  'cancel_job_search',
+  'list_discovered_jobs',
+  'get_discovered_job',
+])
+// Archived tool results are display text. Recovery only needs the identifier of
+// the specific search addressed by the call, never a job ID or a history entry.
+const startedSearch = z.object({ item: z.object({ id: z.string().uuid() }) })
+const targetedSearch = z.object({ runId: z.string().uuid() })
+export function discoveryToolRunId(tool: {
+  name: string
+  args: string
+  result: string | null
+}): string | undefined {
+  if (!discoveryRunToolNames.has(tool.name) || tool.result === null) return undefined
+  return tool.name === 'start_job_search'
+    ? startedSearch.safeParse(readToolObject(tool.result)).data?.item.id
+    : targetedSearch.safeParse(readToolObject(tool.args)).data?.runId
+}
+
 const timestamp = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 export const observationSchema = z
@@ -395,6 +442,7 @@ export interface DiscoveryApi {
   ): Promise<SourceVerificationState | null>
   qrLogin(input: z.input<typeof qrLoginSchema>): Promise<QrLoginState | null>
   status(check?: boolean): Promise<PlatformStatus[]>
+  checkAccount(platform: JobPlatform): Promise<void>
   start(input: z.input<typeof startSearchSchema>): Promise<SearchRun>
   run(id: string): Promise<SearchRun>
   list(input: z.input<typeof jobListSchema>): Promise<JobPage>

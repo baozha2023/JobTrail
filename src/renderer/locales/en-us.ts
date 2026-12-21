@@ -128,6 +128,8 @@ export default {
     qrChoose: 'Choose a platform on the left to request its login QR code.',
     qrPanelTitle: 'Scan to sign in',
     accountDetails: 'View status',
+    accountChecking: 'Checking sign-in status…',
+    accountCheckFailed: 'Could not verify the sign-in status. {error}',
     selectPage: 'Select page',
     historySummary: '{total} searches · {selected} selected',
     activeHistoryHint: 'Cancel active searches before deleting them.',
@@ -1066,6 +1068,10 @@ export default {
       'This site requires verification. Complete it in the official window, then close it yourself. After recovery, the assistant will be notified to continue automatically.',
     discoveryLoginHint:
       'Scan to sign in to this site. The dialog closes after official confirmation. After recovery, the assistant will be notified to continue automatically.',
+    discoveryAccountVerificationHint:
+      'Complete verification in the official window, then close it to let JobTrail check the account status.',
+    discoveryAccountLoginHint:
+      'Scan to sign in. Once the site confirms sign-in, JobTrail closes the dialog and updates the account status.',
     discoveryVerify: 'Open verification window',
     thinking: 'Agent is thinking…',
     queued: 'Queued',
@@ -1139,7 +1145,7 @@ export default {
     mcpCopyFailed: 'Copy failed',
     aiTitle: 'Built-in agent',
     aiDescription:
-      'Uses the OpenAI Chat Completions interface. Chat text and selected attachments are sent to the configured model endpoint.',
+      'The endpoint must support the OpenAI Responses API and its input token counting endpoint. Chat text and selected attachments are sent to this endpoint.',
     aiModelPlaceholder: 'Enter a model ID',
     aiKeyPlaceholder: 'Enter API Key',
     aiMultimodal: 'Image input',
@@ -1237,6 +1243,13 @@ export default {
     required: 'Please fill in required fields',
     VALIDATION_ERROR: 'Invalid input',
     AI_API_KEY_EMPTY: 'The current API Key is empty.',
+    AI_AUTH_FAILED: 'Model authentication failed. Check your API key and access permissions.',
+    AI_MODEL_NOT_FOUND: 'The endpoint could not find this model. Check the model ID.',
+    AI_ENDPOINT_UNSUPPORTED:
+      'This endpoint lacks a required Responses API route. Check the endpoint address and supported features.',
+    AI_CONTEXT_LIMIT:
+      'The model input exceeds the context window. Shorten the message or reduce the attachments.',
+    AI_RESPONSE_INCOMPLETE: 'The model response ended before it was complete. Try again.',
     NOT_FOUND: 'The data does not exist or was deleted',
     BUILTIN_DATA: 'Built-in data cannot be edited or deleted',
     STATUS_IN_USE: 'This status is in use and cannot be deleted',

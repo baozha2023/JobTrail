@@ -60,6 +60,10 @@ export interface IpcChannelMap {
     args: Parameters<DiscoveryApi['status']>
     result: Awaited<ReturnType<DiscoveryApi['status']>>
   }
+  'discovery:checkAccount': {
+    args: Parameters<DiscoveryApi['checkAccount']>
+    result: Awaited<ReturnType<DiscoveryApi['checkAccount']>>
+  }
   'discovery:start': {
     args: Parameters<DiscoveryApi['start']>
     result: Awaited<ReturnType<DiscoveryApi['start']>>
@@ -153,7 +157,11 @@ export interface IpcChannelMap {
   'agent:queue-reconcile': { args: [id: string]; result: AgentQueueSnapshot }
   'agent:submission': { args: [id: string, jobId: string]; result: AgentJobReceipt | null }
   'agent:notify-discovery': {
-    args: [id: string, target: import('./job-discovery').DiscoveryRecoveryTarget, jobId: string]
+    args: [
+      id: string,
+      target: import('./job-discovery').DiscoverySearchRecoveryTarget,
+      jobId: string,
+    ]
     result: AgentJobReceipt
   }
   'agent:save-settings': {

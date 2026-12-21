@@ -1,11 +1,13 @@
 import { z } from 'zod'
 import {
   startSearchSchema,
+  discoveryHistoryPageSchema,
   jobDetailSchema,
   saveDesktopJobSchema,
   saveJobSchema,
   sourceVerificationSchema,
   platformNames,
+  platformSchema,
   type DiscoveryApi,
   type DiscoveredJob,
 } from '../../shared/job-discovery'
@@ -19,6 +21,7 @@ import { platformAdapter } from './adapter-registry'
 export type DiscoveryLive = Pick<
   DiscoveryApi,
   | 'status'
+  | 'checkAccount'
   | 'start'
   | 'continue'
   | 'cancel'
@@ -44,6 +47,11 @@ export class JobDiscoveryService implements DiscoveryApi {
   async status(check = false) {
     z.boolean().parse(check)
     return check ? this.runtime().status(true) : this.repository.status()
+  }
+  async checkAccount(...args: Parameters<DiscoveryApi['checkAccount']>) {
+    const parsed = z.tuple([platformSchema]).safeParse(args)
+    if (!parsed.success) throw new AppServiceError('VALIDATION_ERROR', 'Invalid account platform')
+    await this.runtime().checkAccount(parsed.data[0])
   }
   async start(input: z.input<typeof startSearchSchema>) {
     const parsed = startSearchSchema.parse(input)
@@ -96,7 +104,7 @@ export class JobDiscoveryService implements DiscoveryApi {
     return this.runtime().detail(args)
   }
   async history(page: number) {
-    return this.repository.history(page)
+    return this.repository.history(discoveryHistoryPageSchema.parse(page))
   }
   async removeHistory(ids: string[]) {
     this.work.run(() => this.repository.remove(ids))
